@@ -51,7 +51,7 @@ await new Promise(resolve=>setImmediate(resolve));
 assert.deepEqual(bootCalls,["/api/detect"]);
 assert.deepEqual(Object.keys(JSON.parse(bootData.get(storageKey)).spaces),["personal"]);
 assert.equal(JSON.parse(bootData.get(storageKey)).spaces.personal.entries[0].id,"keep");
-assert.ok(vm.runInContext('environmentStrip().includes("发现 1 个桌面应用")',boot));
+assert.match(vm.runInContext('environmentStrip()',boot), /<strong>发现 1 个桌面应用<\/strong>/);
 assert.ok(!node("#side").innerHTML.includes("Cline Desktop"));
 const inBoot=js=>vm.runInContext(js,boot);
 for(const html of [inBoot('runtimesPage()'),node("#side").innerHTML,inBoot('listSkeleton()')]){
@@ -73,6 +73,7 @@ for(const cmd of ['editModal(entry("keep"))','importModal()','exportModal()']){
 }
 inBoot('detectedEnvironments=new Map([["workbuddy",{id:"workbuddy",status:"profile"}],["cline-desktop",{id:"cline-desktop",status:"unknown"}]]);render()');
 assert.equal(inBoot('listedEnvironments().length'),1);
+assert.match(inBoot('environmentStrip()'), /发现 0 个桌面应用 · 1 个仅有桌面配置<\/strong>/);
 inBoot('runtime="workbuddy";detectedEnvironments=new Map();updateDetectionView()');
 assert.equal(inBoot('runtime'),"");assert.match(inBoot('runtimesPage()'),/未检测到桌面 Agent/);
 assert.doesNotMatch(node("#results").innerHTML,/Personal/);assert.equal(inBoot('entry("keep").bindings.length'),2);

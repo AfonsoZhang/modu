@@ -42,7 +42,8 @@ function environmentStatus(id){
 function environmentStrip(){
  const rows=[...(detectedEnvironments?.values()||[])];
  const found=rows.filter(r=>r.status==="installed").length, profiles=rows.filter(r=>r.status==="profile").length;
- const summary=detectedEnvironments?'发现 '+found+' 个桌面应用 · '+profiles+' 个仅有桌面配置':'等待本机检测';
+ const profileSummary=profiles>0?' · '+profiles+' 个仅有桌面配置':'';
+ const summary=detectedEnvironments?'发现 '+found+' 个桌面应用'+profileSummary:'等待本机检测';
  const title=detectionBusy?"正在检测本机环境…":detectionError?"本机检测未完成":nativeToken?summary:"离线页面";
  const note=[detectionError, ...(detectionWarnings||[]), detectionTime&&"上次检测 "+detectionTime].filter(Boolean).join(" · ");
  const action=detectionBusy?'<button class="outline" disabled>检测中</button>':button("detect",nativeToken?"重新检测":"如何检测","search");
