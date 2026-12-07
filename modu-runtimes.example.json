@@ -2,7 +2,9 @@
   "runtimes": [
     {
       "id": "my-runtime",
-      "name": "My Runtime",
+      "name": "My Desktop Agent",
+      "platform": "desktop",
+      "kind": "standalone-agent",
       "root": "~/.my-runtime",
       "config": "~/.my-runtime/settings.json",
       "format": "json"

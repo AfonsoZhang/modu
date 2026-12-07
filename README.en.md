@@ -1,6 +1,6 @@
 # Modu
 
-Modu manages extensions across 19 agent runtimes. Inspect user-level configuration in one workspace and distribute compatible MCP servers and complete Skill packages. Runtime cards link to publisher documentation or the official extension. The interface is in Simplified Chinese.
+Modu manages extensions for standalone desktop agents. Inspect user-level configuration in one workspace and distribute compatible MCP servers and complete Skill packages. Runtime cards link to publisher documentation or the official extension. The interface is in Simplified Chinese.
 
 [中文说明](README.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
 
@@ -12,7 +12,7 @@ From a source checkout or an extracted runtime package, use Python 3.11 or later
 python modu_sync.py
 ```
 
-On Windows you can also double-click `Start-Modu.cmd`. Keep the terminal open while using the application. The launcher opens a local browser tab. A source checkout builds its frontend at startup. Python's standard library provides all runtime dependencies.
+On Windows you can also double-click `Start-Modu.cmd`. Keep the terminal open while using the application. The launcher opens a local browser tab. A source checkout builds its frontend at startup. Opening an existing DeepSeek desktop YAML configuration also requires PyYAML.
 
 ## Sync
 
@@ -22,18 +22,20 @@ MCP distribution supports compatible stdio commands and arguments. Skill distrib
 
 To register another compatible runtime, copy `modu-runtimes.example.json` to `modu-runtimes.json`, edit the local paths and restart the launcher. The supported configuration shapes are `mcpServers` JSON/JSONC, `mcp_servers` TOML and OpenCode MCP JSON/JSONC.
 
-| Sync scope | Built-in runtimes |
+| Desktop application | Managed user extensions |
 | --- | --- |
-| MCP and Skills | Claude Code, Codex CLI, Gemini CLI, OpenCode, WorkBuddy, Antigravity App / CLI, Cursor, GitHub Copilot CLI, Kimi CLI, Kimi Code CLI, Qwen Code, Kiro, Windsurf |
-| Skills and MCP through an official plugin overlay | DeepSeek Harness |
-| MCP configuration | VS Code (existing default user MCP profile), Cline (native or official VS Code extension configuration) |
-| Skills | OpenClaw, Hermes Agent, ZCode |
+| Codex Desktop, OpenCode Desktop, WorkBuddy, Antigravity App | MCP and Skills |
+| DeepSeek Harness Desktop | Skills and MCP services registered through the official MCP Manager |
+| Claude Desktop, Cline Desktop | MCP |
+| ZCode | Skills |
 
-Modu hides host-provided items from inventory and distribution when their origin is identifiable from reserved directories, WorkBuddy's builtin source records or matching Hermes bundled-package hashes. User-installed official extensions remain manageable. New workspaces open the personal inventory.
+The catalog covers standalone desktop agents. All IDEs, including Cursor, Kiro and Windsurf, are excluded. Desktop profiles or application data establish discovery. Installing an IDE extension or CLI alone cannot activate an adapter. Some desktop apps share user settings with their CLI. Custom adapters require the `platform` field set to `desktop` and `kind` set to `standalone-agent`. When upgrading, Modu migrates unambiguous desktop bindings and rediscovers shared desktop/CLI bindings. The previous browser workspace is retained under its original storage key.
 
-Sync checks both endpoints. A preset stays excluded across shared directories, and an MCP entry that invokes a bundled component stays local. A package that embeds a known preset is skipped as a whole. Distribution respects reserved names at the destination and rechecks ownership when applying a preview.
+Modu excludes host-provided entries from inventory, sources and destinations using reserved directories and provenance metadata. User-installed official extensions remain manageable. The host's plugin manager handles plugin installation and activation.
 
-DeepSeek Harness discovers personal Skills in `DSH_HOME/skills` and shared Skills in `DSH_AGENTS_HOME/skills`. These default to `~/.dsh/skills` and `~/.agents/skills`. Modu can distribute directory packages and manage flat Markdown Skills locally. MCP distribution produces a separate `modu-mcp.patch.yml` under the Harness home with one official `@deepseek-ai/dsh-mcp-manager/server` row per service. Load it using a profile that mounts MCP Manager, for example `dsh --profile web --patch "<absolute patch path>"`. The sync panel displays the actual path. Other profiles and live registrations are managed in Harness. [Official MCP Manager](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/mcp/mcp-manager)
+DeepSeek uses `DSH_HOME/profiles/desktop/cordis.patch.yml`. Modu appends its own block of official `@deepseek-ai/dsh-mcp-manager/server` entries and preserves existing settings and comments. Restart the desktop app to load changes. Install PyYAML with `python -m pip install PyYAML` to read an existing YAML sequence. Unsupported layouts and name conflicts are skipped. Personal and shared Skills use `DSH_HOME/skills` and `DSH_AGENTS_HOME/skills`. [Official MCP Manager](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/mcp/mcp-manager)
+
+For Claude Desktop, Modu manages the app's user MCP configuration. CC Switch manages providers for Claude Desktop and documents that the MCP and Skills panels on that page target Claude Code. [CC Switch feature matrix](https://github.com/farion1231/cc-switch#features)
 
 ## Build and test
 

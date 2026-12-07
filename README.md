@@ -1,12 +1,12 @@
 # Modu
 
-在一个本地页面里管理 19 个 Agent 运行环境的扩展。Modu 读取本机的用户级配置，把兼容的 MCP 服务和完整 Skill 包补齐到已识别的环境。在「运行环境」页可查看每个适配器支持的功能与厂商文档。
+Modu 在一个本地页面里管理独立桌面 Agent 的用户扩展。点一次同步即可发现已安装的桌面应用、查看各自的 MCP 与 Skill，并按需分发兼容配置。
 
 [English](README.en.md) · [贡献指南](CONTRIBUTING.md) · [MIT 许可证](LICENSE)
 
 ## 运行
 
-需要 **Python 3.11 或更高版本**，运行时仅依赖标准库。Windows 可双击项目根目录或解压后的运行包中的 `Start-Modu.cmd`。各平台也可从同一目录运行以下命令。
+需要 **Python 3.11 或更高版本**。处理 DeepSeek 已有的 YAML 配置时还需要 PyYAML。Windows 可双击项目根目录或解压后的运行包中的 `Start-Modu.cmd`。各平台也可从同一目录运行以下命令。
 
 ```sh
 python modu_sync.py
@@ -30,34 +30,40 @@ macOS 或 Linux 如使用 `python3`，将命令中的 `python` 换成 `python3`�
 
 同名冲突会逐项显示。若预览后文件被其他程序修改，Modu 会提示重新核对。现有 Agent 会话是否需要重新加载取决于其运行环境。
 
-## 添加运行环境
+## 桌面应用
 
-| 本机同步范围 | 内置环境 |
+| 应用 | 同步内容 |
 | --- | --- |
-| MCP 与 Skill | Claude Code、Codex CLI、Gemini CLI、OpenCode、WorkBuddy、Antigravity App / CLI、Cursor、GitHub Copilot CLI、Kimi CLI、Kimi Code CLI、Qwen Code、Kiro、Windsurf |
-| MCP 与 Skill，MCP 通过官方插件补丁加载 | DeepSeek Harness |
-| MCP 配置 | VS Code（已有默认用户 MCP 配置）、Cline（原生配置或官方 VS Code 插件配置） |
-| Skill | OpenClaw、Hermes Agent、ZCode |
+| Codex Desktop、OpenCode Desktop、WorkBuddy、Antigravity App | 用户 MCP 和 Skill |
+| DeepSeek Harness Desktop | 用户 Skill 和通过官方 MCP Manager 注册的 Modu 服务 |
+| Claude Desktop、Cline Desktop | 用户 MCP |
+| ZCode | 用户 Skill |
 
-插件安装和升级沿用厂商工具。Modu 可读取 Antigravity 的插件清单，以及 Gemini CLI 和 Qwen Code 的扩展清单。受限工具列表、凭据和环境专属字段会保留在来源环境。
+同步范围限于独立桌面 Agent，排除所有 IDE，包括自带 Agent 的 Cursor、Kiro 和 Windsurf。
 
-个人清单会过滤能确认来源的宿主预置项，包括系统 Skill 目录、宿主内置插件缓存、WorkBuddy 标记为 `builtin` 的文件和与 Hermes 分发清单哈希相符的 Skill。过滤在生成清单与分发计划时生效。手动安装的官方扩展仍可管理，新工作区默认打开个人清单。
+Modu 根据桌面应用的数据目录或桌面 profile 发现宿主。在 VS Code 中使用 Cline 需要安装并启用该扩展。Cline Desktop 有独立的桌面入口。仅安装命令行工具或 IDE 插件不会触发同步。Codex、OpenCode 等产品的桌面版和命令行版共用部分设置，修改这些设置会影响使用它们的两端。
 
-同步会核对来源和目标。共享目录中的预置 Skill、指向宿主内置组件的 MCP 和夹带预置扩展的 Skill 包会跳过。目标已有同名预置项时也会跳过写入。应用预览时再次检查来源，以宿主当前的记录为准。
+Modu 根据系统目录、内置标记和 WorkBuddy 的来源索引识别预置项，在清单、分发源和写入目标中过滤这些扩展。用户自行安装的官方扩展仍可登记。Plugin 与 Hook 的安装和启用交给各宿主的插件管理器。
 
-### DeepSeek Harness
+### DeepSeek Harness Desktop
 
-Modu 发现 `DSH_HOME`（默认 `~/.dsh`）后同步其个人 Skill，也读取 `DSH_AGENTS_HOME/skills`（默认 `~/.agents/skills`）。目录型 Skill 可以跨环境分发，单文件 Skill 可在原环境登记和启停。
+桌面 profile 位于 `DSH_HOME/profiles/desktop`（默认 `~/.dsh/profiles/desktop`）。Modu 在 `cordis.patch.yml` 末尾维护独立区块，为同步的 MCP 服务添加官方 `@deepseek-ai/dsh-mcp-manager/server` 条目。重开桌面应用即可加载。读取已有 YAML 配置需要 PyYAML（`python -m pip install PyYAML`）。Modu 保留文件中原有的条目和注释，遇到同名服务或无法识别的结构会提示核对。
 
-勾选「分发兼容 MCP」会为需要同步的服务生成 `DSH_HOME/modu-mcp.patch.yml`。每个服务使用官方 `@deepseek-ai/dsh-mcp-manager/server` 插件。用已装载 MCP Manager 的 profile 启动，示例为 `dsh --profile web --patch "<补丁绝对路径>"`。同步窗口会显示实际路径。Modu 维护此补丁中的服务，其他 profile 和实时注册的服务由 Harness 管理。[官方 MCP Manager](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/mcp/mcp-manager) · [官方 Skill 目录规范](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/skills.md)
+个人与共享 Skill 分别在 `DSH_HOME/skills` 和 `DSH_AGENTS_HOME/skills`。目录形式的 Skill 可跨宿主分发。[官方 MCP Manager](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/mcp/mcp-manager)
+
+### 与 CC Switch 的桌面端对比
+
+以 Claude Desktop 为例，Modu 读写该应用自己的本地 MCP 配置。CC Switch 为 Claude Desktop 切换模型供应商，其手册说明该页面中的 MCP 和 Skills 面板作用于 Claude Code。[CC Switch 功能矩阵](https://github.com/farion1231/cc-switch#features)
 
 ### 自定义适配器
 
-复制 `modu-runtimes.example.json` 为 `modu-runtimes.json`，填写唯一 ID、显示名称、实际根目录、配置文件路径及格式，重启启动器。格式可选 `json`、`toml` 或 `open`，分别使用上表的三类 MCP 配置结构。项目级配置可用单独的环境 ID 接入。每台设备的实际路径只写在本地配置中。
+复制 `modu-runtimes.example.json` 为 `modu-runtimes.json`，声明 `platform` 为 `desktop`、`kind` 为 `standalone-agent`，填写唯一 ID、显示名称、实际根目录、配置文件路径及格式，重启启动器。格式可选 `json`、`toml` 或 `open`，分别使用上表的三类 MCP 配置结构。项目级配置可用单独的环境 ID 接入。每台设备的实际路径只写在本地配置中。
 
 ## 离线页面与数据
 
 只需要维护清单时，可以直接打开构建产物 `Modu.html`。它支持工作区备份和恢复，以及浏览器已授权的文件操作。本机启动器提供自动发现和批量写回。
+
+首次打开桌面版会从旧工作区迁移明确属于桌面应用的关联。共用 CLI 或插件来源的旧条目在发现桌面应用后重新读取。旧版浏览器存储仍保留原数据。
 
 浏览器按来源保存工作区。从离线页面迁移到本机服务，先导出个人工作区备份，再在新页面导入。备份可能包含 MCP 参数、环境变量与凭据，请只使用合成配置提交示例、问题报告和测试。
 

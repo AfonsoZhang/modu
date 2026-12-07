@@ -15,8 +15,8 @@ function nativeValue(b){
  return JSON.stringify([b.enabled,sorted(b.config??null),b.key??null])
 }
 async function nativeRequest(route,body){
- let r;try{r=await fetch("/api/"+route,{method:"POST",headers:{"Content-Type":"application/json","X-Modu-Session":nativeToken},body:JSON.stringify(body),cache:"no-store"})}catch{throw Error("无法连接本机启动器，请检查其窗口是否仍在运行。")}
- const output=await r.json();if(!r.ok)throw Error(output.error||"本机同步请求失败");return output;
+ let r;try{r=await fetch("/api/"+route,{method:"POST",headers:{"Content-Type":"application/json","X-Modu-Session":nativeToken},body:JSON.stringify({...body,scope:"desktop"}),cache:"no-store"})}catch{throw Error("无法连接本机启动器，请检查其窗口是否仍在运行。")}
+ const output=await r.json();if(!r.ok)throw Error(output.error||"本机同步请求失败");if(output.scope!=="desktop"||!Array.isArray(output.runtimes)||!output.runtimes.every(r=>r.platform==="desktop"&&desktopRuntime(r)))throw Error("请关闭旧版启动器，使用本版启动器重新同步桌面应用。");return output;
 }
 function editsForNative(s){
  const edits=[],blocked=[];
@@ -36,7 +36,7 @@ function settleNative(s,reports,done=[],adopt=false){
  const completed=new Set(done.map(x=>syncKey(x.rt,x.type,x.key)));
  for(const report of reports){
    if(report.status==="absent")continue;
-   if(!s.runtimes.some(r=>r.id===report.id))s.runtimes.push({id:report.id,name:report.name,glyph:"terminal",color:"slate"});
+   if(!s.runtimes.some(r=>r.id===report.id))s.runtimes.push({id:report.id,name:report.name,platform:"desktop",kind:"standalone-agent",glyph:"terminal",color:"slate"});
    const seen=new Set();
    const excluded=new Set(report.excluded||[]);
    const protectedMcp=new Set(report.excludedMcp||[]);
@@ -49,12 +49,12 @@ function settleNative(s,reports,done=[],adopt=false){
      let b=e?.bindings.find(i=>i.runtime===rt);
      const candidate={enabled:row.enabled,...(row.type==="MCP"?{key:row.key,config:row.config}:{path:row.path})};
      let differing=b&&nativeValue(b)!==nativeValue(candidate);
-     if(b&&!b.native&&row.type==="MCP"&&b.enabled===row.enabled&&b.config&&["open1","open2","toml","dsh","copilot"].includes(report.format)){
+     if(b&&!b.native&&row.type==="MCP"&&b.enabled===row.enabled&&b.config&&["open1","open2","toml","dsh"].includes(report.format)){
        const c=b.config;
        if(Object.keys(c).every(k=>["type","command","args"].includes(k))&&typeof c.command==="string"&&(!c.type||c.type==="stdio")){
          const base={command:c.command,args:c.args||[]};
          const converted=report.format.startsWith("open")?{type:"local",command:[c.command,...base.args]}:
-           report.format==="dsh"?{transport:"stdio",...base}:report.format==="copilot"?{type:"local",tools:["*"],...base}:base;
+           report.format==="dsh"?{transport:"stdio",...base}:base;
          if(nativeValue({...b,config:converted})===nativeValue(candidate))differing=false;
        }
      }
@@ -110,7 +110,7 @@ function nativePanel(result,applied=false,done=[]){
 function deepseekHint(reports,actions){
  const d=reports.find(r=>r.id==="deepseek"&&r.status==="ready"&&r.file);
  if(!d||!(d.rows.some(r=>r.type==="MCP")||actions.some(a=>a.rt==="deepseek"&&a.type==="MCP")))return "";
- return '<p class="hint">DeepSeek Harness 使用独立的 Modu 补丁。可用启用了官方 MCP Manager 的 web profile 加载：<br><code>dsh --profile web --patch &quot;'+esc(d.file)+'&quot;</code></p>';
+ return '<p class="hint">DeepSeek Harness Desktop 通过官方 MCP Manager 加载服务。重开桌面应用后生效。<br><code>'+esc(d.file)+'</code></p>';
 }
 async function syncNative(share=false,skills=false,quick=false){
  const desired=editsForNative(db.spaces.personal);

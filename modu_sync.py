@@ -44,12 +44,14 @@ MARK = ".modu-disabled"
 JSON_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|//[^\r\n]*|/\*[\s\S]*?\*/')
 TABLE = re.compile(r"""^\s*\[\s*mcp_servers\s*\.\s*("(?:\\.|[^"\\])*"|'[^']*'|[A-Za-z0-9_-]+)\s*(?:\.|\])""")
 READ_ONLY = {"Plugin", "Hook"}
-NAMES = {"claude": "Claude Code", "codex": "Codex CLI", "gemini": "Gemini CLI", "opencode": "OpenCode",
-         "workbuddy": "WorkBuddy", "antigravity": "Antigravity App / CLI",
-         "cursor": "Cursor", "copilot": "GitHub Copilot CLI", "vscode": "VS Code",
-         "cline": "Cline", "kimi": "Kimi CLI", "kimi-code": "Kimi Code CLI", "qwen": "Qwen Code",
-         "kiro": "Kiro", "windsurf": "Windsurf", "openclaw": "OpenClaw", "zcode": "ZCode",
-         "hermes": "Hermes Agent", "deepseek": "DeepSeek Harness"}
+NAMES = {
+    "codex": "Codex Desktop", "opencode": "OpenCode Desktop", "workbuddy": "WorkBuddy",
+    "antigravity": "Antigravity App", "zcode": "ZCode", "deepseek": "DeepSeek Harness Desktop",
+    "claude-desktop": "Claude Desktop", "cline-desktop": "Cline Desktop",
+}
+RETIRED = {"claude", "gemini", "copilot", "vscode", "cline", "kimi", "kimi-code", "qwen", "openclaw",
+           "hermes", "codebuddy", "cursor", "kiro", "windsurf", "zed", "jetbrains", "antigravity-ide"}
+IDE_NAMES = {"vscode","visualstudiocode","visualstudio","cursor","kiro","windsurf","zed","jetbrains","intellijidea","antigravityide"}
 
 def canonical(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
@@ -150,78 +152,45 @@ def patch_toml(raw, key, value):
 
 def locations(home, overrides=None):
     env = overrides if overrides is not None else os.environ
-    claude = Path(env.get("CLAUDE_CONFIG_DIR") or home/".claude")
-    codex = Path(env.get("CODEX_HOME") or home/".codex")
-    gemini = home/".gemini"
-    oc = Path(env.get("XDG_CONFIG_HOME") or home/".config")/"opencode"
-    def spec(root, config, fmt, roots):
-        return {"root":root,"config":config,"format":fmt,"dirs":roots}
-    def regular(root):
-        return {k:root/k for k in ["skills","agents","commands","rules","hooks","plugins"]}
-    oc_config = Path(env["OPENCODE_CONFIG"]) if env.get("OPENCODE_CONFIG") else oc/("opencode.jsonc" if (oc/"opencode.jsonc").exists() else "opencode.json")
-    claude_config = claude/".claude.json" if env.get("CLAUDE_CONFIG_DIR") else home/".claude.json"
-    specs = {
-        "claude":spec(claude,claude_config,"json",regular(claude)),
-        "codex":spec(codex,codex/"config.toml","toml",{"skills":home/".agents"/"skills","codex-skills":codex/"skills","agents":codex/"agents"}),
-        "gemini":spec(gemini,gemini/"settings.json","json",{**regular(gemini),"shared-skills":home/".agents"/"skills"}),
-        "opencode":spec(oc,oc_config,"open",{**regular(oc),"shared-skills":home/".agents"/"skills","claude-skills":claude/"skills"}),
-    }
-    def first_existing(*paths):
-        return next((p for p in paths if p.is_file()), paths[0])
-
-    def add(key, root, config, dirs=(), fmt="json", markers=None):
-        roots = {group: root/group for group in dirs}
-        specs[key] = spec(root, config, fmt, roots)
-        if markers is not None:
-            specs[key]["markers"] = markers
-
-    shared_skills = home/".agents"/"skills"
-    work = home/".workbuddy"
-    add("workbuddy", work, work/"mcp.json", ["skills"])
-    specs["workbuddy"]["skill_index"] = work/".skill-list-cache.json"
-    ag = gemini/"config"
-    add("antigravity", ag, ag/"mcp_config.json", ["skills","plugins","agents","rules"],
-        markers=[gemini/"antigravity-cli", gemini/"antigravity", ag/"mcp_config.json", ag/"plugins", ag/"skills"])
-    specs["antigravity"]["dirs"].update({"cli-skills":gemini/"antigravity-cli"/"skills", "gemini-skills":gemini/"skills"})
-    specs["gemini"]["markers"] = [gemini/name for name in ("settings.json","extensions","oauth_creds.json","projects.json","trustedFolders.json")]
-    specs["gemini"]["dirs"]["gemini-extensions"] = gemini/"extensions"
-    cursor = home/".cursor"
-    add("cursor", cursor, cursor/"mcp.json", ["skills"])
-    copilot = Path(env.get("COPILOT_HOME") or home/".copilot")
-    add("copilot", copilot, copilot/"mcp-config.json", ["skills","agents"], fmt="copilot")
-    specs["copilot"]["builtin_mcp"] = {"github-mcp-server"}
     if sys.platform == "win32":
         appdata = Path(env.get("APPDATA") or home/"AppData"/"Roaming")
+        data = Path(env.get("LOCALAPPDATA") or home/"AppData"/"Local")
     elif sys.platform == "darwin":
-        appdata = home/"Library"/"Application Support"
+        appdata = data = home/"Library"/"Application Support"
     else:
         appdata = Path(env.get("XDG_CONFIG_HOME") or home/".config")
-    vscode = appdata/"Code"/"User"
-    add("vscode", vscode, vscode/"mcp.json", fmt="vscode", markers=[vscode/"mcp.json"])
-    cline = home/".cline"
-    extension = vscode/"globalStorage"/"saoudrizwan.claude-dev"/"settings"/"cline_mcp_settings.json"
-    cline_config = Path(env["CLINE_MCP_SETTINGS_PATH"]) if env.get("CLINE_MCP_SETTINGS_PATH") else first_existing(
-        cline/"data"/"settings"/"cline_mcp_settings.json", extension)
-    add("cline", cline, cline_config, fmt="disabled-json", markers=[cline/"data", cline_config])
-    for key, var, folder in [("kimi","KIMI_SHARE_DIR",".kimi"),("kimi-code","KIMI_CODE_HOME",".kimi-code")]:
-        root = Path(env.get(var) or home/folder)
-        add(key, root, root/"mcp.json", ["skills"])
-        specs[key]["dirs"]["shared-skills"] = shared_skills
-    qwen = home/".qwen"
-    add("qwen", qwen, qwen/"settings.json", ["skills"])
-    specs["qwen"]["dirs"]["qwen-extensions"] = qwen/"extensions"
-    kiro = home/".kiro"
-    add("kiro", kiro, kiro/"settings"/"mcp.json", ["skills"], fmt="disabled-json")
-    windsurf = home/".codeium"/"windsurf"
-    add("windsurf", windsurf, windsurf/"mcp_config.json", ["skills"])
-    for key, var, folder in [("openclaw","OPENCLAW_STATE_DIR",".openclaw"),("hermes","HERMES_HOME",".hermes"),
-                             ("zcode",None,".zcode")]:
-        root = Path(env.get(var) or home/folder) if var else home/folder
-        add(key, root, None, ["skills"], fmt="skills")
-    specs["hermes"]["bundled_manifest"] = specs["hermes"]["root"]/"skills"/".bundled_manifest"
+        data = Path(env.get("XDG_DATA_HOME") or home/".local"/"share")
+    specs = {}
+    def add(key, root, config, fmt, dirs, markers):
+        specs[key] = {"root":root, "config":config, "format":fmt, "dirs":dirs, "markers":markers}
+
+    shared = home/".agents"/"skills"
+    codex = Path(env.get("CODEX_HOME") or home/".codex")
+    add("codex", codex, codex/"config.toml", "toml",
+        {"skills":shared, "codex-skills":codex/"skills", "agents":codex/"agents"},
+        [codex/".codex-global-state.json", appdata/"Codex"])
+    oc = Path(env.get("XDG_CONFIG_HOME") or home/".config")/"opencode"
+    oc_config = Path(env["OPENCODE_CONFIG"]) if env.get("OPENCODE_CONFIG") else oc/("opencode.jsonc" if (oc/"opencode.jsonc").exists() else "opencode.json")
+    add("opencode", oc, oc_config, "open", {**{k:oc/k for k in ("skills","agents","commands","rules","hooks","plugins")}, "shared-skills":shared},
+        [appdata/"ai.opencode.desktop", data/"ai.opencode.desktop"])
+    work = home/".workbuddy"
+    add("workbuddy", work, work/"mcp.json", "json", {"skills":work/"skills"}, [work, appdata/"WorkBuddy"])
+    specs["workbuddy"]["skill_index"] = work/".skill-list-cache.json"
+    ag = home/".gemini"/"config"
+    add("antigravity", ag, ag/"mcp_config.json", "json", {k:ag/k for k in ("skills","plugins","agents","rules")},
+        [home/".gemini"/"antigravity"])
+    zcode = home/".zcode"
+    add("zcode", zcode, None, "skills", {"skills":zcode/"skills"}, [appdata/"ZCode"])
     dsh = Path(env.get("DSH_HOME") or home/".dsh")
-    add("deepseek", dsh, dsh/"modu-mcp.patch.yml", ["skills"], fmt="dsh")
-    specs["deepseek"]["dirs"]["shared-skills"] = Path(env.get("DSH_AGENTS_HOME") or home/".agents")/"skills"
+    desktop = dsh/"profiles"/"desktop"
+    add("deepseek", dsh, desktop/"cordis.patch.yml", "dsh", {"skills":dsh/"skills",
+        "shared-skills":Path(env.get("DSH_AGENTS_HOME") or home/".agents")/"skills"}, [desktop/"package.json"])
+    cline = Path(env.get("CLINE_DATA_DIR") or home/".cline"/"data")
+    cline_cfg = Path(env.get("CLINE_MCP_SETTINGS_PATH") or cline/"settings"/"cline_mcp_settings.json")
+    add("cline-desktop", cline, cline_cfg, "disabled-json", {}, [appdata/"bot.cline.app", data/"bot.cline.app"])
+    claude = appdata/"Claude"
+    cfg = claude/"claude_desktop_config.json"
+    add("claude-desktop", claude, cfg, "json", {}, [cfg, claude/"Preferences"])
     return specs
 
 DSH_PLUGIN = "@deepseek-ai/dsh-mcp-manager/server"
@@ -256,6 +225,71 @@ def dsh_patch(servers):
         rows.append({"id":"modu-mcp-"+name, "name":DSH_PLUGIN, "disabled":disabled, "config":{"serverName":name, **conf}})
     return json.dumps([{"insert":rows}],ensure_ascii=False,indent=2)+"\n"
 
+DSH_BEGIN = "# >>> Modu desktop MCP"
+DSH_END = "# <<< Modu desktop MCP"
+
+def desktop_patch_parts(raw):
+    """Keep the user's patch text intact. Modu owns just one trailing sequence item."""
+    lines = raw.splitlines(keepends=True)
+    begins = [i for i,line in enumerate(lines) if line.rstrip("\r\n")==DSH_BEGIN]
+    ends = [i for i,line in enumerate(lines) if line.rstrip("\r\n")==DSH_END]
+    owned = {}
+    if begins or ends:
+        if len(begins)!=1 or len(ends)!=1 or ends[0]!=begins[0]+2 or any(l.strip() for l in lines[ends[0]+1:]):
+            raise ValueError("DeepSeek 桌面配置中的 Modu 区块已变化，请核对原文件")
+        item = lines[begins[0]+1]
+        if not item.startswith("- "):
+            raise ValueError("DeepSeek 桌面 MCP 条目格式无效")
+        owned = dsh_servers("["+item[2:].strip()+"]")
+        lines = lines[:begins[0]]
+    external = "".join(lines)
+    reserved = set()
+    if "modu-mcp-" in external:
+        raise ValueError("发现由其他工具重写的 Modu 条目，请在桌面端核对")
+    if external.strip() and external.strip()!="[]":
+        # Append only to a block-style sequence. Other YAML layouts remain untouched.
+        if not any(line.startswith("- ") for line in lines):
+            raise ValueError("DeepSeek 桌面配置未使用受支持的 YAML 列表格式")
+        try:
+            import yaml
+        except ImportError as err:
+            raise ValueError("读取现有 DeepSeek 桌面 YAML 需要 PyYAML，请运行 python -m pip install PyYAML") from err
+        try:
+            items = yaml.safe_load(external)
+        except yaml.YAMLError as err:
+            raise ValueError("DeepSeek 桌面配置无法解析") from err
+        if not isinstance(items,list) or not all(isinstance(i,dict) for i in items) or any(line.strip()=="..." for line in lines):
+            raise ValueError("无法安全扩展 DeepSeek 桌面配置")
+        stack = list(items)
+        visited = set()
+        while stack:
+            node = stack.pop()
+            if id(node) in visited:
+                continue
+            visited.add(id(node))
+            if isinstance(node,list):
+                stack.extend(node)
+            elif isinstance(node,dict):
+                if isinstance(node.get("serverName"),str):
+                    reserved.add(node["serverName"])
+                if isinstance(node.get("servers"),dict):
+                    reserved.update(node["servers"])
+                stack.extend(node.values())
+    if reserved.intersection(owned):
+        raise ValueError("DeepSeek 桌面配置含同名 MCP 服务，请核对")
+    return external, owned, reserved
+
+def desktop_patch(raw, servers):
+    external, _, reserved = desktop_patch_parts(raw)
+    if reserved.intersection(servers):
+        raise ValueError("DeepSeek 桌面端已有同名 MCP 服务")
+    if external.strip()=="[]":
+        external = ""
+    if external and not external.endswith("\n"):
+        external += "\n"
+    item = json.loads(dsh_patch(servers))[0]
+    return external + DSH_BEGIN+"\n- "+canonical(item)+"\n"+DSH_END+"\n"
+
 def load_config(spec):
     path = spec["config"]
     data = path.read_bytes() if path.exists() else b""
@@ -264,8 +298,8 @@ def load_config(spec):
     raw = data.decode("utf-8-sig")
     fmt = spec["format"]
     if fmt=="dsh":
-        servers = dsh_servers(raw)
-        return {"raw":raw,"doc":servers,"fmt":fmt,"prefix":[],"servers":servers,"sig":digest(data),"bom":data.startswith(b"\xef\xbb\xbf")}
+        _, servers, reserved = desktop_patch_parts(raw)
+        return {"reserved":reserved,"raw":raw,"doc":servers,"fmt":fmt,"prefix":[],"servers":servers,"sig":digest(data),"bom":data.startswith(b"\xef\xbb\xbf")}
     doc = tomllib.loads(raw) if fmt=="toml" else parse_json(raw or "{}")
     if not isinstance(doc, dict):
         raise ValueError("配置根节点必须为对象")
@@ -277,7 +311,7 @@ def load_config(spec):
         prefix = ["mcp"] if legacy else ["mcp","servers"]
         fmt = "open1" if legacy else "open2"
     else:
-        prefix = [{"toml":"mcp_servers","vscode":"servers"}.get(fmt, "mcpServers")]
+        prefix = ["mcp_servers" if fmt=="toml" else "mcpServers"]
     servers = doc
     for part in prefix:
         servers = servers.get(part,{})
@@ -330,31 +364,9 @@ def host_paths(spec):
     except (OSError, ValueError, TypeError):
         return set()
 
-def bundled_hashes(spec):
-    manifest=spec.get("bundled_manifest")
-    if not manifest or not manifest.is_file() or manifest.stat().st_size>LIMIT:
-        return {}
-    pairs=(line.strip().partition(":") for line in manifest.read_text(encoding="utf-8-sig").splitlines())
-    return {name:value for name,_,value in pairs if re.fullmatch("[0-9a-f]{32}",value)}
-
-def matches_seed(folder, expected):
-    if not expected:
-        return False
-    hasher=hashlib.md5(usedforsecurity=False)
-    for path in sorted(folder.rglob("*")):
-        if path.is_symlink() or getattr(path,"is_junction",lambda:False)():
-            return False
-        if path.is_file():
-            hasher.update(str(path.relative_to(folder)).encode())
-            with path.open("rb") as stream:
-                for block in iter(lambda:stream.read(65536),b""):
-                    hasher.update(block)
-    return hasher.hexdigest()==expected
-
 def definitions(spec,builtins,own_builtins):
     items, files, excluded, reserved = [], {}, [], set()
     reserved.update(p.parent.name for p in own_builtins if p.name.lower()=="skill.md")
-    seeded=bundled_hashes(spec)
     for group, root in spec["dirs"].items():
         if not root.is_dir() or root.is_symlink():
             continue
@@ -387,12 +399,10 @@ def definitions(spec,builtins,own_builtins):
                     kind,label="Hook",parent.name
                 elif group=="plugins" and base=="plugin.json":
                     kind,label="Plugin",parent.parent.name if parent.name.startswith(".") else parent.name
-                elif group.endswith("-extensions") and base==group.split("-")[0]+"-extension.json" and parent.parent==root:
-                    kind,label="Plugin",parent.name
                 else:
                     continue
                 key = group+"/"+(parent/base).relative_to(root).as_posix()
-                if (parent/base) in builtins or (kind=="Skill" and matches_seed(parent,seeded.get(label))):
+                if (parent/base) in builtins:
                     excluded.append(key)
                     if kind=="Skill":reserved.add(label)
                     continue
@@ -407,10 +417,6 @@ def definitions(spec,builtins,own_builtins):
 
 def portable(config, fmt):
     # Only the lossless shared stdio subset; runtime-specific options stay local.
-    if fmt=="copilot":
-        if config.get("type")!="local" or config.get("tools")!=["*"]:
-            return None
-        config = {k:v for k,v in config.items() if k not in {"type","tools"} and not (k=="env" and v=={})}
     if fmt=="dsh":
         if config.get("transport")!="stdio":
             return None
@@ -429,8 +435,6 @@ def portable(config, fmt):
 def encode_portable(args,fmt):
     if fmt.startswith("open"):
         return {"type":"local","command":args}
-    if fmt=="copilot":
-        return {"type":"local","command":args[0],"args":args[1:],"tools":["*"]}
     if fmt=="dsh":
         return {"transport":"stdio","command":args[0],"args":args[1:]}
     return {"command":args[0],"args":args[1:]}
@@ -492,7 +496,7 @@ class Manager:
         indexed={rt:host_paths(spec) for rt,spec in self.specs.items()}
         builtins=set().union(*indexed.values())
         for rt,s in self.specs.items():
-            record={"id":rt,"name":s.get("name",NAMES.get(rt,rt)),"rows":[],"status":"ready","issues":[]}
+            record={"id":rt,"platform":"desktop","kind":"standalone-agent","name":s.get("name",NAMES.get(rt,rt)),"rows":[],"status":"ready","issues":[]}
             result[rt]=record
             markers=s.get("markers",[s["root"],s["config"]])
             if not any(p is not None and p.exists() for p in markers):
@@ -502,6 +506,7 @@ class Manager:
                 try:
                     cfg=load_config(s)
                     record["excludedMcp"]=[k for k,v in cfg["servers"].items() if host_mcp(v)]
+                    record["excludedMcp"].extend(cfg.get("reserved",()))
                     record["excludedMcp"].extend(s.get("builtin_mcp",set())-cfg["servers"].keys())
                     rows=[mcp_row(k,v,cfg["fmt"]) for k,v in cfg["servers"].items() if isinstance(v,dict) and k not in record["excludedMcp"]]
                     record.update(cfg=cfg,format=cfg["fmt"])
@@ -575,7 +580,7 @@ class Manager:
             same = old and old["enabled"]==e["enabled"] and (kind!="MCP" or canonical(old["config"])==canonical(e["config"]))
             if kind=="MCP" and r.get("format")=="dsh" and not DSH_NAME.fullmatch(key):
                 issues.append({"rt":rt,"key":key,"text":"服务名不符合 DeepSeek Harness 要求"});continue
-            if e.get("portableInput") and kind=="MCP" and r.get("format") in {"open1","open2","toml","copilot","dsh"}:
+            if e.get("portableInput") and kind=="MCP" and r.get("format") in {"open1","open2","toml","dsh"}:
                 args=portable(e["config"],"json")
                 if not args:
                     issues.append({"rt":rt,"key":key,"text":"手工条目含无法转换的字段"});continue
@@ -671,8 +676,8 @@ class Manager:
             elif before["fmt"]!="dsh":
                 raw=patch_json(raw,before["prefix"]+[k],value)
         if before["fmt"]=="dsh":
-            raw=dsh_patch(target)
-            parsed=dsh_servers(raw)
+            raw=desktop_patch(current["raw"],target)
+            _,parsed,_=desktop_patch_parts(raw)
         else:
             parsed=tomllib.loads(raw) if before["fmt"]=="toml" else parse_json(raw)
         if parsed!=expected:raise ValueError("配置校验未通过，原文件已保留")
@@ -710,6 +715,7 @@ class Manager:
                 errors.append({"rt":batch[0]["rt"],"key":", ".join(o["key"] for o in batch),"text":str(err)})
         for rt,r in snap.items():
             mcp=[]
+            if live[rt]["status"]!="ready":continue
             for op in ops:
                 if op["rt"]!=rt or op["type"]!="MCP":continue
                 key=op["key"]
@@ -751,6 +757,12 @@ def configured_specs(home, custom_file):
         raw=json.loads(custom_file.read_text(encoding="utf-8-sig"))
         for item in raw["runtimes"]:
             rt=item["id"]
+            name=str(item.get("name",rt))
+            if (item.get("platform")!="desktop" or item.get("kind")!="standalone-agent" or rt in RETIRED
+                    or re.sub(r"[^a-z0-9]","",name.lower()) in IDE_NAMES):
+                continue
+            if rt in specs:
+                raise ValueError("自定义桌面应用需要独立的 ID")
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",rt) or rt in custom_ids:
                 raise ValueError("自定义运行环境 ID 重复或无效")
             custom_ids.add(rt)
@@ -793,13 +805,14 @@ def start_server(folder, specs, port=47635):
                 if n<0 or n>LIMIT:raise ValueError("请求过大")
                 if self.headers.get_content_type()!="application/json":raise ValueError("请求格式无效")
                 args=json.loads(self.rfile.read(n))
+                if args.get("scope")!="desktop":raise ValueError("请重新打开新版 Modu 桌面同步页面")
                 with manager.lock:
                     if self.path=="/api/plan":
                         value=manager.plan(args.get("edits",[]),args.get("share") is True,args.get("blocked",[]),args.get("skills") is True)
                     elif self.path=="/api/apply":
                         value=manager.apply(args["token"])
                     else:return self.api(404,{"error":"请求不存在"})
-                self.api(200,value)
+                self.api(200,{"scope":"desktop",**value})
             except (OSError,ValueError,KeyError,TypeError,IndexError) as err:
                 self.api(400,{"error":str(err)})
     server=ThreadingHTTPServer(("127.0.0.1",port),Handler)

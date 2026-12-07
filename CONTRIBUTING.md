@@ -1,6 +1,6 @@
 # Contributing to Modu
 
-Use Python 3.11+ for the local bridge and build, and Node.js 22 for frontend tests. All development commands run from the repository root. The project uses the Python and Node.js standard libraries.
+Use Python 3.11+ for the local bridge and build, and Node.js 22 for frontend tests. All development commands run from the repository root. PyYAML is optional at runtime and required for tests that read existing DeepSeek YAML patches. Install it with `python -m pip install PyYAML`.
 
 ## Where to change things
 

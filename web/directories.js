@@ -8,17 +8,12 @@ async function directoryExclusions(root,rt){
    const paths=results.filter(hostMetadata).map(row=>String(row.filePath||"").replaceAll("\\","/").toLowerCase());
    return p=>paths.some(path=>path.endsWith("/"+p.toLowerCase())||path===p.toLowerCase());
  }
- if(rt==="hermes"&&(root.name==="skills"||root.name===".hermes")){
-   const skills=root.name==="skills"?root:await root.getDirectoryHandle("skills");
-   const manifest=await getHandleIfPresent(skills,".bundled_manifest");if(!manifest)return null;
-   const names=new Set((await (await manifest.getFile()).text()).split(/\r?\n/).map(line=>line.trim().split(":")[0]).filter(Boolean));
-   return path=>/\/SKILL\.md$/i.test(path)&&names.has(path.split("/").at(-2));
- }
- return ["workbuddy","hermes"].includes(rt)?null:()=>false;
+ return rt==="workbuddy"?null:()=>false;
 }
 async function discoverDirectory(rt){
  let root;try{root=await window.showDirectoryPicker({mode:"read"})}catch(err){if(err.name==="AbortError")return;if(err.name==="SecurityError")throw Error("当前窗口无法连接目录。可使用「扫描扩展目录」导入清单。");throw err}
  const records=new Map(),items=[],excluded=await directoryExclusions(root,rt);
+ if(!excluded)throw Error("请选择含来源索引的 .workbuddy 根目录，或使用本机启动器核对宿主预置扩展。");
  async function walk(dir,path){
  for await(const [name,handle] of dir.entries()){
    if(handle.kind==="directory"){

@@ -1,10 +1,10 @@
 "use strict";
 const $ = (q,p=document)=>p.querySelector(q);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const key="modu.workspace.v1", dialog=$("#dialog"), attachments=new Map();
+const key="modu.workspace.desktop.v1", dialog=$("#dialog"), attachments=new Map();
 let db=freshDatabase(),raw=null,storageWarning="",view="grid",page="catalog",runtime="",kind="",status="",query="",toastTimer;
 function unpack(json){const d=JSON.parse(json);if(d.schema!==1||!["demo","personal"].includes(d.active))throw Error();return {schema:1,active:d.active,spaces:{demo:cleanSpace(d.spaces.demo),personal:cleanSpace(d.spaces.personal)}}}
-try{raw=localStorage.getItem(key);if(raw)db=unpack(raw);view=localStorage.getItem("modu.layout")==="list"?"list":"grid"}catch{storageWarning="本地数据无法读取，请先导出可用清单。"}
+try{raw=localStorage.getItem(key);const saved=raw??localStorage.getItem("modu.workspace.v1");if(saved)db=unpack(saved);view=localStorage.getItem("modu.layout")==="list"?"list":"grid"}catch{storageWarning="本地数据无法读取，请先导出可用清单。"}
 const space=()=>db.spaces[db.active];
 const spaceName=()=>db.active==="demo"?"示例工作区":"个人工作区";
 const rtName=id=>space().runtimes.find(r=>r.id===id)?.name||id;
@@ -35,7 +35,7 @@ function renderNav(){
  [["catalog","tiles","扩展管理"],["runtimes","cpu","运行环境"],["log","history","操作记录"]].map(([p,g,label])=>'<button class="nav '+(p===page&&!runtime?"current":"")+'" data-act="nav" data-id="'+p+'">'+icon(g,18)+label+(p==="catalog"?'<span class="nav-count">'+s.entries.length+'</span>':"")+'</button>').join("")+'</div><div class="group"><div class="group-title">按运行环境</div>'+
  s.runtimes.slice(0,5).map(runtimeNav).join("")+
  (s.runtimes.length>5?'<details class="more-runtimes" '+(s.runtimes.slice(5).some(r=>r.id===runtime)?"open":"")+'><summary>更多运行环境 · '+(s.runtimes.length-5)+'</summary>'+s.runtimes.slice(5).map(runtimeNav).join("")+'</details>':"")+
- '<button class="nav-add" data-act="add-runtime">'+icon("plus",14)+'添加运行环境</button></div></nav><button class="account" data-act="spaces"><span class="avatar">'+icon("workspace",19)+'</span><span><strong>'+spaceName()+'</strong><small>本机工作空间</small></span>'+icon("double",14)+'</button>';
+ '<button class="nav-add" data-act="add-runtime">'+icon("plus",14)+'添加独立桌面 Agent</button></div></nav><button class="account" data-act="spaces"><span class="avatar">'+icon("workspace",19)+'</span><span><strong>'+spaceName()+'</strong><small>本机工作空间</small></span>'+icon("double",14)+'</button>';
  $("#topbar").innerHTML='<div class="crumb">'+smallBtn("mobile","打开导航","menu","","mobile-nav")+icon("workspace",16)+'<span>'+spaceName()+'</span><span class="sep">/</span><b>'+pageName()+'</b></div><div class="header-right"><span class="saved">'+(storageWarning?"存储异常":"本地存储")+'</span><button class="plain" data-act="export">'+icon("download",15)+'<span>导出配置</span></button></div>';
 }
 function stats(){
@@ -55,7 +55,7 @@ function toggleHtml(e,bs,rt=""){
 function selectBox(id,label,options,value,g){
  return '<div class="select-wrap">'+icon(g,15)+'<select id="'+id+'" aria-label="'+label+'">'+options.map(([v,t])=>'<option value="'+esc(v)+'" '+(v===value?"selected":"")+'>'+esc(t)+'</option>').join("")+'</select><span class="chev">'+icon("down",13)+'</span></div>';
 }
-function hero(){return '<section class="hero"><div class="herotext"><h1>扩展管理</h1><p>集中管理各个 Agent Runtime 的扩展与配置。</p><div class="hero-actions">'+button("sync-all","同步所有运行环境","sync","primary")+button("add","添加扩展","plus")+button("import","导入配置","upload","ghost")+'</div></div><img class="hero-art" src="./stack.svg" alt=""></section>'}
+function hero(){return '<section class="hero"><div class="herotext"><h1>扩展管理</h1><p>管理独立桌面 Agent 的用户扩展与配置。</p><div class="hero-actions">'+button("sync-all","同步所有运行环境","sync","primary")+button("add","添加扩展","plus")+button("import","导入配置","upload","ghost")+'</div></div><img class="hero-art" src="./stack.svg" alt=""></section>'}
 function listSkeleton(){
  const s=space(),filteredByRuntime=s.entries.filter(e=>!runtime||e.bindings.some(b=>b.runtime===runtime));
  const types=[...new Set(filteredByRuntime.map(e=>e.type))].sort((a,b)=>(TYPE_NAMES.includes(a)?TYPE_NAMES.indexOf(a):99)-(TYPE_NAMES.includes(b)?TYPE_NAMES.indexOf(b):99));
@@ -82,13 +82,13 @@ function runtimesPage(){
    const guide=Object.hasOwn(runtimeGuides,r.id)?runtimeGuides[r.id]:null;
    const ext=s.entries.filter(e=>e.bindings.some(b=>b.runtime===r.id));
    const on=ext.filter(e=>e.bindings.some(b=>b.runtime===r.id&&b.enabled));
-   const source=guide?'<p class="runtime-source">'+esc(guide[0])+' · <a target="_blank" rel="noopener noreferrer" href="'+esc(guide[1])+'">'+(r.id==="cline"?"官方插件":"官方文档")+'</a></p>':"";
+   const source=guide?'<p class="runtime-source">'+esc(guide[0])+' · <a target="_blank" rel="noopener noreferrer" href="'+esc(guide[1])+'">'+"官方文档"+'</a></p>':"";
    return '<article class="runtime-card"><h3>'+rtIcon(r)+esc(r.name)+'</h3>'+source+'<p>'+ext.length+' 个扩展 · '+on.length+' 个已启用</p><div class="buttons">'+
      button("scope","查看扩展","grid","outline",r.id)+button("import","导入配置","upload","ghost",r.id)+
      (guide?.[0]==="Skill"?"":button("mcp-export","导出 MCP 清单","file","ghost",r.id))+
      (db.active==="personal"&&directories.has(r.id)?button("preview-dir","应用目录变更","folder","outline",r.id):"")+'</div></article>';
  });
- return heading("运行环境","查看同步范围、官方配置和已登记的扩展。",'<div class="buttons">'+button("sync-all","同步所有运行环境","sync","primary")+button("add-runtime","添加环境","plus")+'</div>')+'<div class="runtime-grid">'+cards.join("")+'</div>';
+ return heading("运行环境","只列出独立桌面 Agent。可查看各应用支持的扩展和官方配置。",'<div class="buttons">'+button("sync-all","同步所有运行环境","sync","primary")+button("add-runtime","添加环境","plus")+'</div>')+'<div class="runtime-grid">'+cards.join("")+'</div>';
 }
 function logPage(){const ls=space().log;return heading("操作记录","查看当前工作区最近的配置变更。")+(ls.length?'<div class="log-list">'+ls.map(l=>'<div class="log-item">'+icon("history",16)+'<span>'+esc(l.text)+'</span><time>'+esc(new Date(l.time).toLocaleString("zh-CN",{hour12:false}))+'</time></div>').join("")+'</div>':empty("history","还没有操作记录","添加、导入或调整扩展后，变更会显示在这里。"))}
 function render(){renderNav();$("#main").innerHTML=(storageWarning?'<p class="notice">'+esc(storageWarning)+'</p>':"")+(page==="catalog"?hero()+stats()+listSkeleton():page==="runtimes"?runtimesPage():logPage());if(page==="catalog")results()}
@@ -149,7 +149,13 @@ async function importFile(file,rt,handle=null){
  resetFilters();page="catalog";runtime=rt;finish("已导入 "+items.length+" 个 MCP 服务");
 }
 async function scan(files,rt){
- const items=[];for(const f of files){const original=f.webkitRelativePath||f.name,disabled=original.endsWith(disabledSuffix);const x=directoryItem(disabled?original.slice(0,-disabledSuffix.length):original);if(!x)continue;x.enabled=!disabled;
+ let excluded=()=>false;
+ if(rt==="workbuddy"){
+   const index=Array.from(files).find(f=>f.webkitRelativePath?.toLowerCase()===".workbuddy/.skill-list-cache.json");
+   if(!index)throw Error("请选择含来源索引的 .workbuddy 根目录，或通过本机启动器读取扩展。");
+   excluded=await directoryExclusions({name:".workbuddy",getFileHandle:async()=>({getFile:async()=>index})},rt);
+ }
+ const items=[];for(const f of files){const original=f.webkitRelativePath||f.name;if(excluded(original))continue;const disabled=original.endsWith(disabledSuffix);const x=directoryItem(disabled?original.slice(0,-disabledSuffix.length):original);if(!x)continue;x.enabled=!disabled;
  if(f.size<256*1024&&x.type==="Skill"){const source=await f.text();const front=source.match(/^---\s*\r?\n([\s\S]*?)\r?\n---/);if(front){for(const k of ["name","description"]){const v=front[1].match(new RegExp("^"+k+":\\s*(.+)$","m"))?.[1]?.trim();if(v&&!["|",">","|-",">-"].includes(v))x[k]=v.replace(/^["']|["']$/g,"")}}}
  items.push(x);
  }
@@ -170,7 +176,7 @@ function writePlan(rt,a){
  const obj=parseJson(a.rawText),before=obj.mcpServers,current=mcpEntries(space(),rt),next=new Map(Object.entries(before));
  for(const k of a.keys)if(!hostMcp(before[k]))next.delete(k);
  for(const [k,v] of Object.entries(current)){
-   if(hostMcp(before[k])||(rt==="copilot"&&k==="github-mcp-server"&&!Object.hasOwn(before,k)))continue;
+   if(hostMcp(before[k]))continue;
    next.set(k,v);
  }
  const after=Object.fromEntries(next),added=[],changed=[],removed=[];
@@ -193,7 +199,7 @@ async function applyFile(rt){
 }
 
 
-function addRuntime(){modal("添加运行环境",'<form id="runtimeForm"><label class="field">运行环境名称<input name="name" required maxlength="75" placeholder="例如 WorkBuddy" autocomplete="off"></label>'+formActions("添加环境")+'</form>')}
+function addRuntime(){modal("添加独立桌面 Agent",'<form id="runtimeForm"><label class="field">独立桌面 Agent 名称<input name="name" required maxlength="75" placeholder="例如 WorkBuddy" autocomplete="off"></label>'+formActions("添加环境")+'</form>')}
 async function action(el){
  const act=el.dataset.act,id=el.dataset.id,rt=el.dataset.rt||"";
  switch(act){
@@ -257,7 +263,8 @@ document.addEventListener("submit",e=>{
  if(form.id==="editForm")saveEdit(form);
  if(form.id==="runtimeForm"){
  const name=new FormData(form).get("name").trim();if(!name)throw Error("请输入名称。");if(space().runtimes.some(r=>r.name.toLowerCase()===name.toLowerCase()))throw Error("该运行环境已存在。");
- change(s=>s.runtimes.push({id:uid(),name,glyph:"terminal",color:"slate"}),"添加运行环境 "+name);finish("已添加 "+name);
+ if(isIdeName(name))throw Error("此应用是 IDE，请选择独立桌面 Agent。");
+ change(s=>s.runtimes.push({id:uid(),name,glyph:"terminal",color:"slate",platform:"desktop",kind:"standalone-agent"}),"添加独立桌面 Agent "+name);finish("已添加 "+name);
  }
  if(form.id==="configForm"){
  const {id,rt}=form.dataset,fields=new FormData(form),config=parseJson(fields.get("json")),keyName=fields.get("key").trim();
