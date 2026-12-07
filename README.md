@@ -76,4 +76,4 @@ node tests/workspace.cjs
 node tests/sync-ui.cjs
 ```
 
-构建会生成 `dist/Modu.html` 和 `dist/Modu-Sync.zip`。前端测试需要 Node.js 22。Python 测试使用临时目录，前端测试使用内存中的工作区。CI 在 Windows 和 Linux 上执行相同命令。开发与打包细节见[贡献指南](CONTRIBUTING.md)。
+构建会生成 `dist/Modu.html` 和 `dist/Modu-Sync.zip`。前端测试需要 Node.js 22。Python 测试使用临时目录，前端测试使用内存中的工作区。CI 在 Windows、Ubuntu 和 macOS 上执行相同命令，覆盖 Python 3.11 和 3.13。开发与打包细节见[贡献指南](CONTRIBUTING.md)。
