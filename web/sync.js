@@ -19,6 +19,7 @@ async function nativeRequest(route,body){
  const output=await r.json();if(!r.ok)throw Error(route==="detect"&&r.status===404?"请关闭旧版启动器，使用新版启动器重新打开 Modu。":output.error||"本机请求失败");if(output.scope!=="desktop"||!Array.isArray(output.runtimes)||!output.runtimes.every(r=>r.platform==="desktop"&&desktopRuntime(r)))throw Error("请关闭旧版启动器，使用本版启动器重新同步桌面应用。");return output;
 }
 let detectedEnvironments=null, detectionBusy=false, detectionError="", detectionTime="", detectionWarnings=[];
+let hostSkillSignatures={};
 const environmentLabels={installed:"已检测到应用",profile:"仅发现桌面配置",absent:"未检测到",unknown:"无法确认"};
 function foundEnvironment(id){
  const status=detectedEnvironments?.get(id)?.status;
@@ -64,6 +65,7 @@ async function detectEnvironments(){
    const result=await nativeRequest("detect",{inventory:true});
    if(!result.runtimes.every(r=>Object.hasOwn(environmentLabels,r.status)))throw Error("启动器返回了未知的检测状态，请更新后重试。");
    detectedEnvironments=new Map(result.runtimes.map(r=>[r.id,r]));
+   hostSkillSignatures=result.hostSkillSignatures||{};
    detectionWarnings=Array.isArray(result.warnings)?result.warnings:[];
    if(Array.isArray(result.inventory)){
      const reports=result.inventory.filter(r=>foundEnvironment(r.id));
@@ -99,9 +101,11 @@ function settleNative(s,reports,done=[],adopt=false){
    if(!s.runtimes.some(r=>r.id===report.id))s.runtimes.push({id:report.id,name:report.name,platform:"desktop",kind:"standalone-agent",glyph:"terminal",color:"slate"});
    const seen=new Set();
    const excluded=new Set(report.excluded||[]);
+   const skillFiles=(report.excludedSkillFiles||[]).map(path=>path.replaceAll("\\","/"));
    const protectedMcp=new Set(report.excludedMcp||[]);
    for(const e of s.entries)e.bindings=e.bindings.filter(b=>b.runtime!==report.id||!(hostItem(b)||
-     (e.type==="MCP"?protectedMcp.has(b.key):excluded.has(b.native?.key)||excluded.has(b.path))));
+     (e.type==="MCP"?protectedMcp.has(b.key):excluded.has(b.native?.key)||excluded.has(b.path)||
+       (e.type==="Skill"&&b.path?.includes("/")&&skillFiles.some(path=>path.endsWith("/"+b.path.replaceAll("\\","/")))))));
    for(const row of report.rows){
      if(hostItem(row))continue;
      const rt=report.id,code=syncKey(rt,row.type,row.key);seen.add(code);

@@ -170,6 +170,7 @@ def locations(home, overrides=None):
     add("codex", codex, codex/"config.toml", "toml",
         {"skills":shared, "codex-skills":codex/"skills", "agents":codex/"agents"},
         [codex/".codex-global-state.json", appdata/"Codex"])
+    specs["codex"]["host_skill_roots"] = [codex/"skills"/".system", home/".cursor"/"skills-cursor"]
     oc = Path(env.get("XDG_CONFIG_HOME") or home/".config")/"opencode"
     oc_config = Path(env["OPENCODE_CONFIG"]) if env.get("OPENCODE_CONFIG") else oc/("opencode.jsonc" if (oc/"opencode.jsonc").exists() else "opencode.json")
     add("opencode", oc, oc_config, "open", {**{k:oc/k for k in ("skills","agents","commands","rules","hooks","plugins")}, "shared-skills":shared},
@@ -444,7 +445,7 @@ def registered_plugins(rt, spec, config):
         rows.append(row)
     return rows
 
-HOST_PATH = re.compile(r"(?:^|/)(?:(?:[\w-]*skills/)?\.system|(?:plugins/cache|cache|plugins)/(?:openai-bundled|openai-primary-runtime)|(?:resources/)?plugins/workbuddy-builtin)(?:/|$)",re.I)
+HOST_PATH = re.compile(r"(?:^|/)(?:(?:[\w-]*skills/)?\.system|(?:plugins/cache|cache|plugins)/(?:openai-bundled|openai-primary-runtime)|(?:resources/)?plugins/workbuddy-builtin|\.cursor/skills-cursor)(?:/|$)",re.I)
 
 def host_mcp(conf):
     if not isinstance(conf,dict):
@@ -466,12 +467,37 @@ def host_paths(spec):
     try:
         data=json.loads(index.read_bytes())
         rows=data.get("results",[]) if isinstance(data,dict) else []
-        return {Path(r["filePath"]) for r in rows if isinstance(r,dict) and r.get("source")=="builtin"
+        return {Path(r["filePath"]) for r in rows if isinstance(r,dict) and host_mcp(r)
                 and isinstance(r.get("filePath"),str) and Path(r["filePath"]).is_absolute()}
     except (OSError, ValueError, TypeError):
         return set()
 
-def definitions(spec,builtins,own_builtins):
+def skill_fingerprint(path):
+    if not safe_file(path) or path.stat().st_size > LIMIT:
+        return None
+    return digest(path.read_bytes().replace(b"\r\n", b"\n"))
+
+def bundled_skill_signatures(specs, builtins):
+    references = set(builtins)
+    for spec in specs.values():
+        for root in spec.get("host_skill_roots", ()):
+            try:
+                references.update(root.glob("*/SKILL.md"))
+            except OSError:
+                continue
+    signatures = {}
+    for path in references:
+        if path.name.casefold() != "skill.md":
+            continue
+        try:
+            stamp = skill_fingerprint(path)
+        except OSError:
+            continue
+        if stamp:
+            signatures.setdefault(path.parent.name.casefold(), set()).add(stamp)
+    return signatures
+
+def definitions(spec,builtins,own_builtins,signatures):
     items, files, excluded, reserved = [], {}, [], set()
     reserved.update(p.parent.name for p in own_builtins if p.name.lower()=="skill.md")
     for group, root in spec["dirs"].items():
@@ -509,7 +535,9 @@ def definitions(spec,builtins,own_builtins):
                 else:
                     continue
                 key = group+"/"+(parent/base).relative_to(root).as_posix()
-                if (parent/base) in builtins:
+                native_copy = (kind=="Skill" and base.lower()=="skill.md" and label.casefold() in signatures
+                               and skill_fingerprint(path) in signatures[label.casefold()])
+                if (parent/base) in builtins or native_copy:
                     excluded.append(key)
                     if kind=="Skill":reserved.add(label)
                     continue
@@ -618,10 +646,13 @@ class Manager:
                             "kind":"standalone-agent","status":status, "application":application,"profile":profile})
         return {"runtimes":reports,"warnings":warnings}
 
-    def inspect(self):
+    def inspect(self, *, known_skills=None):
         result={}
         indexed={rt:host_paths(spec) for rt,spec in self.specs.items()}
         builtins=set().union(*indexed.values())
+        signatures=bundled_skill_signatures(self.specs,builtins)
+        if known_skills is not None:
+            known_skills.update({name:sorted(values) for name,values in signatures.items()})
         for rt,s in self.specs.items():
             record={"id":rt,"platform":"desktop","kind":"standalone-agent","name":s.get("name",NAMES.get(rt,rt)),"rows":[],"status":"ready","issues":[]}
             result[rt]=record
@@ -647,7 +678,7 @@ class Manager:
                 except (OSError,ValueError,KeyError,TypeError,AttributeError) as err:
                     record["issues"].append("插件索引："+str(err))
             try:
-                rows, files, excluded, reserved=definitions(s,builtins,indexed[rt])
+                rows, files, excluded, reserved=definitions(s,builtins,indexed[rt],signatures)
                 record["rows"].extend(rows)
                 record["files"]=files
                 record["excluded"]=excluded
@@ -671,7 +702,10 @@ class Manager:
                         if row["type"]=="Skill":r["reserved"].add(row["name"])
                     else:keep.append(row)
                 r["rows"]=keep
-        for r in result.values():r["protected_paths"]=protected
+        for rt,r in result.items():
+            r["protected_paths"]=protected
+            r["excludedSkillFiles"]=[str(self.specs[rt]["dirs"][group]/rel) for group,rel in
+                                     (key.split("/",1) for key in r.get("excluded",[])) if group.endswith("skills")]
         return result
 
     def reserved_target(self,target,snapshot):
@@ -943,7 +977,9 @@ def start_server(folder, specs, port=47635):
                     detection=manager.detect()
                     if args.get("inventory") is True:
                         with manager.lock:
-                            detection["inventory"]=manager.public(manager.inspect())
+                            known_skills={}
+                            detection["inventory"]=manager.public(manager.inspect(known_skills=known_skills))
+                            detection["hostSkillSignatures"]=known_skills
                     return self.api(200,{"scope":"desktop",**detection})
                 with manager.lock:
                     if self.path=="/api/plan":

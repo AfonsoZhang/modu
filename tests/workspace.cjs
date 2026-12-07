@@ -5,6 +5,12 @@ const ctx={console,assert,JSON,structuredClone,crypto:webcrypto,setTimeout,clear
 for(const file of ["icons.js","model.js","directories.js","sync.js","app.js"])vm.runInContext(fs.readFileSync(path.join(dist,file),"utf8"),ctx,{filename:file});
 const run=s=>vm.runInContext(s,ctx);
 (async()=>{
+ctx.factoryHash=require("node:crypto").createHash("sha256").update("factory\n").digest("hex");
+run('hostSkillSignatures={review:[factoryHash]}');
+ctx.factoryFile=new Blob(["factory\r\n"]);
+assert.ok(await run('suppliedSkillFile({type:"Skill",path:"skills/review/SKILL.md"},()=>factoryFile)'));
+assert.equal(await run('suppliedSkillFile({type:"Skill",path:"skills/review/SKILL.md"},()=>new Blob(["independent"]))'),false);
+assert.equal(run('directoryItem("skills-cursor/review/SKILL.md")'),null);
 assert.equal(run("db.active"),"personal");assert.equal(run("space().entries.length"),0);
 assert.deepEqual([...run("Object.keys(db.spaces)")],["personal"]);
 assert.ok(!el("#side").innerHTML.includes('data-act="spaces"'));

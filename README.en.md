@@ -18,6 +18,8 @@ On Windows you can also double-click `Start-Modu.cmd`. Keep the terminal open wh
 
 Opening Modu through the local launcher starts a read-only scan. Open the environment view to see matched app locations, desktop registrations and profile paths. A profile on its own is labeled separately because it may outlive an installation. The sidebar, environment cards, and extension selectors show only detected apps or desktop profiles, with their product icons. Refresh after installing another app. The standalone HTML can import or export a workspace backup. Open it through the launcher to see detected hosts and their extensions. Existing personal workspace data is preserved on upgrade.
 
+Modu checks host-managed Skill directories and WorkBuddy's provenance index. Same-name copies with matching SKILL.md contents are excluded from the catalog and distribution plans, including copies in shared directories. Visibility in a shared directory alone does not establish who installed a Skill.
+
 ## Sync
 
 Startup and refresh load user extensions into the catalog in memory, preserving pending edits. Select **同步所有运行环境** to reconcile or distribute changes. Each extension can have a different state in each runtime. Preview the proposed changes before applying them. Enable the one-click option to apply conflict-free changes on the next sync.

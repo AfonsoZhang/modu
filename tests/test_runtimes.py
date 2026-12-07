@@ -182,6 +182,31 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.manager.apply(p["token"])["issues"],[])
         self.assertFalse((codex["dirs"]["skills"]/"review").exists())
 
+    def test_shared_host_copy_is_hidden_and_cannot_be_distributed(self):
+        self.install("codex","deepseek","workbuddy")
+        shared=self.specs["codex"]["dirs"]["skills"]
+        self.specs["deepseek"]["dirs"]["shared-skills"]=shared
+        seed=self.home/".cursor"/"skills-cursor"/"review"/"SKILL.md"
+        alias=shared/"review"/"SKILL.md"
+        self.write(alias,"factory\n")
+        mgr=self.manager
+        old=mgr.plan([],False,skills=True)
+        self.assertTrue(old["actions"])
+        self.write(self.specs["workbuddy"]["dirs"]["skills"]/"review"/"SKILL.md","independent")
+        seed.parent.mkdir(parents=True)
+        seed.write_bytes(b"factory\r\n")
+        signatures={}
+        snap=mgr.inspect(known_skills=signatures)
+        self.assertIn("review",signatures)
+        self.assertIn("skills/review/SKILL.md",snap["codex"]["excluded"])
+        self.assertIn("shared-skills/review/SKILL.md",snap["deepseek"]["excluded"])
+        self.assertIn(str(alias),snap["deepseek"]["excludedSkillFiles"])
+        self.assertFalse(snap["codex"]["rows"])
+        self.assertTrue(any(r["name"]=="review" for r in snap["workbuddy"]["rows"]))
+        self.assertFalse(mgr.plan([],False,skills=True)["actions"])
+        self.assertFalse(mgr.apply(old["token"])["done"])
+        self.assertTrue(alias.is_file())
+
     def test_source_becoming_builtin_cancels_pending_copy_and_rename(self):
         work=self.specs["workbuddy"]
         other=self.specs["opencode"]

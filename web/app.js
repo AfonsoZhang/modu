@@ -195,7 +195,7 @@ async function scan(files,rt){
    if(!index)throw Error("请选择含来源索引的 .workbuddy 根目录，或通过本机启动器读取扩展。");
    excluded=await directoryExclusions({name:".workbuddy",getFileHandle:async()=>({getFile:async()=>index})},rt);
  }
- const items=[];for(const f of files){const original=f.webkitRelativePath||f.name;if(excluded(original))continue;const disabled=original.endsWith(disabledSuffix);const x=directoryItem(disabled?original.slice(0,-disabledSuffix.length):original);if(!x)continue;x.enabled=!disabled;
+ const items=[];for(const f of files){const original=f.webkitRelativePath||f.name;if(excluded(original))continue;const disabled=original.endsWith(disabledSuffix);const x=directoryItem(disabled?original.slice(0,-disabledSuffix.length):original);if(!x||await suppliedSkillFile(x,()=>f))continue;x.enabled=!disabled;
  if(f.size<256*1024&&x.type==="Skill"){const source=await f.text();const front=source.match(/^---\s*\r?\n([\s\S]*?)\r?\n---/);if(front){for(const k of ["name","description"]){const v=front[1].match(new RegExp("^"+k+":\\s*(.+)$","m"))?.[1]?.trim();if(v&&!["|",">","|-",">-"].includes(v))x[k]=v.replace(/^["']|["']$/g,"")}}}
  items.push(x);
  }

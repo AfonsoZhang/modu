@@ -1,5 +1,17 @@
 "use strict";
 const directories=new Map(), disabledSuffix=".modu-disabled";
+async function suppliedSkillFile(item,getFile){
+ if(item.type!=="Skill")return false;
+ const folder=item.path.replaceAll("\\","/").split("/").at(-2)?.toLowerCase();
+ if(!Object.hasOwn(hostSkillSignatures,folder))return false;
+ const file=await getFile();
+ if(file.size>16*1024*1024)return false;
+ const bytes=new Uint8Array(await file.arrayBuffer());
+ const normalized=bytes.filter((b,i)=>b!==13||bytes[i+1]!==10);
+ const digest=await crypto.subtle.digest("SHA-256",normalized);
+ const hex=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+ return hostSkillSignatures[folder].includes(hex);
+}
 async function directoryExclusions(root,rt){
  if(rt==="workbuddy"&&root.name.toLowerCase()===".workbuddy"){
    const index=await getHandleIfPresent(root,".skill-list-cache.json");if(!index)return null;
@@ -22,7 +34,7 @@ async function discoverDirectory(rt){
    }
    const disabled=name.endsWith(disabledSuffix),base=disabled?name.slice(0,-disabledSuffix.length):name;
    const item=directoryItem(path+"/"+base);
-   if(!item||excluded?.(item.path))continue;
+   if(!item||excluded?.(item.path)||await suppliedSkillFile(item,()=>handle.getFile()))continue;
    if(records.has(item.path))throw Error("同时发现启用和停用文件："+item.path+"。请先核对目录。");
    item.enabled=!disabled;
    if(excluded&&["Skill","Command","Agent","Rule"].includes(item.type))records.set(item.path,{parent:dir,base,enabled:!disabled});
@@ -55,6 +67,7 @@ async function getHandleIfPresent(dir,name){
 async function renameDefinition(record,enabled){
  const {parent,base}=record,oldName=base+(record.enabled?"":disabledSuffix),newName=base+(enabled?"":disabledSuffix);
  const source=await getHandleIfPresent(parent,oldName);if(!source)throw Error(oldName+" 已被移动，请重新连接目录。");
+ if(base.toLowerCase()==="skill.md"&&await suppliedSkillFile({type:"Skill",path:parent.name+"/"+base},()=>source.getFile()))throw Error("宿主自带 Skill 由原应用管理。");
  if(await getHandleIfPresent(parent,newName))throw Error(newName+" 已存在，请核对冲突文件。");
  if(typeof source.move==="function"){try{await source.move(newName);return}catch(err){if(!["NotSupportedError","InvalidStateError"].includes(err.name))throw err}}
  const original=await source.getFile(),bytes=await original.arrayBuffer();

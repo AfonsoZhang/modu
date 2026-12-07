@@ -29,7 +29,7 @@ function freshDatabase(){return {schema:1,active:"personal",spaces:{personal:bla
 function isObject(value){return value!==null&&typeof value==="object"&&!Array.isArray(value)}
 function hostPath(path){
  const normalized=String(path||"").replaceAll("\\","/");
- return /(?:^|\/)(?:(?:[\w-]*skills\/)?\.system|(?:plugins\/cache|cache|plugins)\/(?:openai-bundled|openai-primary-runtime)|(?:resources\/)?plugins\/workbuddy-builtin)(?:\/|$)/i.test(normalized);
+ return /(?:^|\/)(?:(?:[\w-]*skills\/)?\.system|(?:plugins\/cache|cache|plugins)\/(?:openai-bundled|openai-primary-runtime)|(?:resources\/)?plugins\/workbuddy-builtin|skills-cursor)(?:\/|$)/i.test(normalized);
 }
 function hostMetadata(item){
  if(!item)return false;
