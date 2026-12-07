@@ -23,27 +23,9 @@ const runtimeGuides = {
 };
 const defaultArt = {MCP:["box","mint"],Skill:["wand","lilac"],Plugin:["puzzle","blue"],Hook:["branch","peach"],Command:["terminal","slate"],Agent:["cpu","lilac"],Rule:["shield","peach"]};
 function artFor(type){return Object.hasOwn(defaultArt,type)?defaultArt[type]:["box","lilac"]}
-const samples=[
- ["Filesystem","MCP","folder","mint","让 Agent 读取、搜索和管理指定目录中的本地文件。","workbuddy,codex,antigravity",true],
- ["GitHub","MCP","github","ink","在工作流中访问代码仓库、处理 Issue 和 Pull Request。","workbuddy,codex",true],
- ["Release Notes","Skill","wand","lilac","将项目更新整理成可发布的版本说明。","workbuddy,opencode",true],
- ["Context7","MCP","context","forest","检索库与框架的最新文档，为代码生成补充上下文。","codex,antigravity",true],
- ["Playwright","MCP","play","blush","通过浏览器自动化执行页面交互、截图与端到端检查。","workbuddy,opencode",true],
- ["Code Review","Skill","branch","blue","检查代码变更，整理潜在问题并生成审查反馈。","workbuddy,codex",true],
- ["Pre-commit Check","Hook","shield","peach","在提交前运行项目检查，及时发现格式与质量问题。","workbuddy",false],
- ["Git Toolkit","Plugin","puzzle","lilac","把常用的 Git 操作组合成可复用的工作流。","opencode",true],
- ["Project Brief","Command","terminal","slate","将项目目录和关键文件整理为一份开发简报。","antigravity",false],
- ["Research Notes","Skill","book","blue","将研究笔记整理为带有来源的结构化记录。","workbuddy,antigravity",true],
- ["Session Summary","Hook","history","peach","在会话结束时整理本次操作与待办事项。","workbuddy",false],
- ["Markdown Tools","Plugin","file","mint","统一文档的标题、链接与 Markdown 格式。","opencode,codex",true]
-];
 function uid(){return crypto.randomUUID()}
 function blankSpace(){return {runtimes:structuredClone(DEFAULT_RUNTIMES),entries:[],log:[]}}
-function freshDatabase(){
- const demo=blankSpace();
- demo.entries=samples.map(([name,type,glyph,color,description,ids,enabled],index)=>({id:"sample-"+index,name,type,glyph,color,description,version:"",bindings:ids.split(",").map(runtime=>({runtime,enabled})),created:index}));
- return {schema:1,active:"personal",spaces:{demo,personal:blankSpace()}};
-}
+function freshDatabase(){return {schema:1,active:"personal",spaces:{personal:blankSpace()}}}
 function isObject(value){return value!==null&&typeof value==="object"&&!Array.isArray(value)}
 function hostPath(path){
  const normalized=String(path||"").replaceAll("\\","/");

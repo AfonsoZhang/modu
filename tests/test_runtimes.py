@@ -44,6 +44,33 @@ class RuntimeTests(unittest.TestCase):
         result = self.manager.inspect()
         self.assertEqual([r for r,v in result.items() if v["status"]=="ready"],["antigravity"])
 
+    def test_detection_is_read_only_and_separates_installation_from_profile(self):
+        for spec in self.specs.values():
+            spec["app_paths"]=[]
+        cline=self.specs["cline-desktop"]
+        installed=self.home/"applications"/"Cline Desktop"
+        self.write(installed,"app")
+        cline["app_paths"]=[installed]
+        self.install("deepseek")
+        self.write(self.specs["opencode"]["config"],"{}")  # Shared with the CLI.
+        before=set(self.home.rglob("*"))
+        with patch.object(m,"windows_start_apps",return_value=set()), patch.object(self.manager,"inspect",side_effect=AssertionError):
+            result={r["id"]:r for r in self.manager.detect()["runtimes"]}
+            self.assertEqual(result["cline-desktop"]["status"],"installed")
+            self.assertIsNone(result["cline-desktop"]["profile"])
+            self.assertEqual(result["deepseek"]["status"],"profile")
+            self.assertEqual(result["opencode"]["status"],"absent")
+            installed.unlink()
+            self.assertFalse(any(r["status"]=="installed" for r in self.manager.detect()["runtimes"]))
+        self.assertEqual(self.manager.pending,{})
+        self.assertEqual(before-{installed},set(self.home.rglob("*")))
+        self.assertEqual(self.manager.inspect()["cline-desktop"]["status"],"absent")
+
+    def test_permission_errors_are_inconclusive(self):
+        blocked=self.home/"restricted"
+        with patch.object(Path,"stat",side_effect=PermissionError):
+            self.assertEqual(m.first_marker([blocked]),(None,True))
+
     def test_all_builtin_targets_roundtrip_and_idempotence(self):
         self.install(*self.specs)
         for rt,spec in self.specs.items():

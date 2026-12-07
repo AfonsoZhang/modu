@@ -6,8 +6,12 @@ for(const file of ["icons.js","model.js","directories.js","sync.js","app.js"])vm
 const run=s=>vm.runInContext(s,ctx);
 (async()=>{
 assert.equal(run("db.active"),"personal");assert.equal(run("space().entries.length"),0);
-await run('action({dataset:{act:"switch",id:"demo"}})');
-assert.ok(el("#results").innerHTML.includes("Filesystem"));assert.equal(run("space().entries.length"),12);
+assert.deepEqual([...run("Object.keys(db.spaces)")],["personal"]);
+assert.ok(!el("#side").innerHTML.includes('data-act="spaces"'));
+run('change(s=>{for(const [id,name] of [["mine","Filesystem"],["git","GitHub"]])s.entries.push({id,name,type:"Skill",description:"",bindings:[{runtime:"workbuddy",enabled:true},{runtime:"codex",enabled:true}]})},"test");render()');
+const oldStore=run('JSON.stringify({...db,active:"demo",spaces:{...db.spaces,demo:{}}})');
+assert.equal(run('unpack('+JSON.stringify(oldStore)+').spaces.personal.entries[0].id'),"mine");
+assert.equal(run('unpack('+JSON.stringify(oldStore)+').active'),"personal");
 const migrated=run('cleanSpace({runtimes:DEFAULT_RUNTIMES.slice(0,4),entries:[]}).runtimes.map(r=>r.id)');
 assert.equal(migrated.length,run("DEFAULT_RUNTIMES.length"));assert.ok(migrated.includes("deepseek"));assert.ok(!migrated.includes("codebuddy"));
 assert.ok(run('runtimesPage()').includes("官方桌面插件"));assert.ok(run('runtimesPage()').includes('Cline Desktop'));
@@ -16,9 +20,10 @@ assert.deepEqual(Array.from(legacy.entries[0].bindings,b=>b.runtime),["workbuddy
 assert.equal(run('desktopRuntime({id:"editor",name:"Editor",platform:"desktop",kind:"ide"})'),false);
 assert.equal(run('desktopRuntime({id:"manual",name:"Cursor",platform:"desktop",kind:"standalone-agent"})'),false);
 assert.ok(!legacy.runtimes.some(r=>r.id==="cline"||r.name==="Codex CLI"));
-await run('action({dataset:{act:"toggle",id:"sample-0",rt:"workbuddy"}})');assert.equal(run('stateOf(entry("sample-0").bindings)'),"mixed");assert.equal(run('entry("sample-0").bindings.find(b=>b.runtime==="codex").enabled'),true);
+await run('action({dataset:{act:"toggle",id:"mine",rt:"workbuddy"}})');assert.equal(run('stateOf(entry("mine").bindings)'),"mixed");assert.equal(run('entry("mine").bindings.find(b=>b.runtime==="codex").enabled'),true);
 run('query="github";results()');assert.ok(el("#results").innerHTML.includes("GitHub"));assert.ok(!el("#results").innerHTML.includes("Filesystem"));
 await run('action({dataset:{act:"view",id:"list"}})');assert.ok(el("#results").innerHTML.includes("<table>"));
+run('change(s=>{s.entries=[]},"test")');
 await run('importFile({name:"settings.json",size:99,text:async()=>JSON.stringify({other:{keep:true},mcpServers:{fs:{command:"local-server",args:["x"]}}})},"workbuddy",{name:"settings.json"})');
 assert.equal(run("db.active"),"personal");assert.equal(run("space().entries.length"),1);assert.equal(run('mcpEntries(space(),"workbuddy").fs.command'),"local-server");
 run('change(s=>{s.entries[0].bindings[0].enabled=false},"test")');assert.equal(run('Object.keys(mcpEntries(space(),"workbuddy")).length'),0);assert.equal(run('writePlan("workbuddy",attachments.get("workbuddy")).removed[0]'),"fs");assert.equal(run('JSON.parse(writePlan("workbuddy",attachments.get("workbuddy")).text).other.keep'),true);

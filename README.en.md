@@ -14,6 +14,10 @@ python modu_sync.py
 
 On Windows you can also double-click `Start-Modu.cmd`. Keep the terminal open while using the application. The launcher opens a local browser tab. A source checkout builds its frontend at startup. Opening an existing DeepSeek desktop YAML configuration also requires PyYAML.
 
+## Automatic desktop detection
+
+Opening Modu through the local launcher starts a read-only scan. Open the environment view to see matched app locations, desktop registrations and profile paths. A profile on its own is labeled separately because it may outlive an installation. Refresh the scan after installing another app. The offline HTML page needs the launcher for detection. Existing personal workspace data is preserved on upgrade.
+
 ## Sync
 
 Select **同步所有运行环境** to discover the configured runtimes and import their user-level inventories into your personal workspace. Each extension can have a different state in each runtime. Preview the proposed changes before applying them. Enable the one-click option to apply conflict-free changes on the next sync.

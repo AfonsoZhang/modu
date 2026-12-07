@@ -35,7 +35,7 @@ async function discoverDirectory(rt){
  directories.set(rt,{root,records});resetFilters();runtime=rt;page="catalog";finish(excluded?"已连接 "+root.name+" · "+items.length+" 个扩展文件":"已读取目录。使用本机启动器可核对宿主预置来源并同步。");
 }
 function directoryPlan(rt){
- const dir=directories.get(rt);if(!dir||db.active!=="personal")throw Error("请先连接扩展目录。");
+ const dir=directories.get(rt);if(!dir)throw Error("请先连接扩展目录。");
  const result=[];
  for(const e of space().entries){
  const b=e.bindings.find(b=>b.runtime===rt);if(!b?.path||hostItem(e)||hostItem(b))continue;const record=dir.records.get(b.path);

@@ -16,7 +16,61 @@ function nativeValue(b){
 }
 async function nativeRequest(route,body){
  let r;try{r=await fetch("/api/"+route,{method:"POST",headers:{"Content-Type":"application/json","X-Modu-Session":nativeToken},body:JSON.stringify({...body,scope:"desktop"}),cache:"no-store"})}catch{throw Error("无法连接本机启动器，请检查其窗口是否仍在运行。")}
- const output=await r.json();if(!r.ok)throw Error(output.error||"本机同步请求失败");if(output.scope!=="desktop"||!Array.isArray(output.runtimes)||!output.runtimes.every(r=>r.platform==="desktop"&&desktopRuntime(r)))throw Error("请关闭旧版启动器，使用本版启动器重新同步桌面应用。");return output;
+ const output=await r.json();if(!r.ok)throw Error(route==="detect"&&r.status===404?"请关闭旧版启动器，使用新版启动器重新打开 Modu。":output.error||"本机请求失败");if(output.scope!=="desktop"||!Array.isArray(output.runtimes)||!output.runtimes.every(r=>r.platform==="desktop"&&desktopRuntime(r)))throw Error("请关闭旧版启动器，使用本版启动器重新同步桌面应用。");return output;
+}
+let detectedEnvironments=null, detectionBusy=false, detectionError="", detectionTime="", detectionWarnings=[];
+const environmentLabels={installed:"已检测到应用",profile:"仅发现桌面配置",absent:"未检测到",unknown:"无法确认"};
+function foundEnvironment(id){
+ const status=detectedEnvironments?.get(id)?.status;
+ return status==="installed"||status==="profile";
+}
+function listedEnvironments(){
+ const list=[...space().runtimes];
+ for(const row of detectedEnvironments?.values()||[])if(!list.some(r=>r.id===row.id))list.push(row);
+ return list.sort((a,b)=>Number(foundEnvironment(b.id))-Number(foundEnvironment(a.id)));
+}
+function environmentStatus(id){
+ const row=detectedEnvironments?.get(id);
+ const label=row?environmentLabels[row.status]:detectedEnvironments?"未配置检测路径":"尚未检测";
+ const detail=row?.application||row?.profile;
+ const hints={installed:row?.profile?"已发现同步所需的桌面配置。":"尚未定位到同步所需的桌面配置。",
+              profile:"检测到桌面配置，安装状态待确认。",absent:"常见安装位置和桌面配置目录均未命中。",unknown:"部分检测位置不可访问。"};
+ return '<div class="env-state"><strong class="'+(foundEnvironment(id)?"env-found":"")+'">'+esc(label)+'</strong>'+
+   (row?'<small>'+esc(hints[row.status])+'</small>':"")+
+   (detail?'<details><summary>检测依据</summary><code>'+esc(detail)+'</code>'+
+    (row.application&&row.profile?'<code>'+esc(row.profile)+'</code>':"")+'</details>':"")+'</div>';
+}
+function environmentStrip(){
+ const rows=[...(detectedEnvironments?.values()||[])];
+ const found=rows.filter(r=>r.status==="installed").length, profiles=rows.filter(r=>r.status==="profile").length;
+ const summary=detectedEnvironments?'发现 '+found+' 个桌面应用 · '+profiles+' 个仅有桌面配置':'等待本机检测';
+ const title=detectionBusy?"正在检测本机环境…":detectionError?"本机检测未完成":nativeToken?summary:"离线页面";
+ const note=[detectionError, ...(detectionWarnings||[]), detectionTime&&"上次检测 "+detectionTime].filter(Boolean).join(" · ");
+ const action=detectionBusy?'<button class="outline" disabled>检测中</button>':button("detect",nativeToken?"重新检测":"如何检测","search");
+ return '<section class="environment-strip" id="environmentStrip" aria-label="本机环境"><div role="status"><strong>'+esc(title)+'</strong>'+
+ (note?'<small>'+esc(note)+'</small>':!nativeToken?'<small>使用本机启动器打开即可自动检测。</small>':"")+'</div><div class="buttons">'+
+ (page!=="runtimes"?button("nav","查看环境","","ghost","runtimes"):"")+action+'</div></section>';
+}
+function updateDetectionView(){
+ if(page==="runtimes")$("#main").innerHTML=(storageWarning?'<p class="notice">'+esc(storageWarning)+'</p>':"")+runtimesPage();
+ if(page==="catalog"){
+   $("#environmentStrip").outerHTML=environmentStrip();
+   $("#workspaceStats").outerHTML=stats();
+ }
+ renderNav();
+}
+async function detectEnvironments(){
+ if(!nativeToken){modal("检测本机环境",startHelp());return}
+ if(detectionBusy)return;
+ detectionBusy=true;detectionError="";updateDetectionView();
+ try{
+   const result=await nativeRequest("detect",{});
+   if(!result.runtimes.every(r=>Object.hasOwn(environmentLabels,r.status)))throw Error("启动器返回了未知的检测状态，请更新后重试。");
+   detectedEnvironments=new Map(result.runtimes.map(r=>[r.id,r]));
+   detectionWarnings=Array.isArray(result.warnings)?result.warnings:[];
+   detectionTime=new Date().toLocaleTimeString("zh-CN",{hour12:false});
+ }catch(err){detectionError=err.message}
+ finally{detectionBusy=false;updateDetectionView()}
 }
 function editsForNative(s){
  const edits=[],blocked=[];
@@ -151,9 +205,8 @@ function downloadLauncher(){
 }
 function automaticSync(){try{return localStorage.getItem("modu.quick-sync.v1")==="yes"}catch{return false}}
 function quickOption(){return '<label class="sync-share"><input type="checkbox" id="syncQuick" '+(automaticSync()?"checked":"")+'> 下次点击同步时，直接应用无冲突变更</label>'}
-function startHelp(){return '<div class="notice"><b>自动发现本机 Runtime</b><p>将启动器与 Modu.html 放在同一目录，用 Python 3.11 或更高版本运行 modu_sync.py。打开的管理台可直接读取本机配置。</p></div>'+button("sync-launcher","下载本机启动器","download","outline")}
+function startHelp(){return '<div class="notice"><b>自动发现本机 Runtime</b><p>Windows 可双击运行包中的 Start-Modu.cmd。也可以将启动器与 Modu.html 放在同一目录，用 Python 3.11 或更高版本运行 modu_sync.py。打开的管理台可直接读取本机配置。</p></div>'+button("sync-launcher","下载本机启动器","download","outline")}
 async function browserPlans(quick=false){
- if(db.active!=="personal"){change((s,d)=>{d.active="personal"},"");resetFilters();render()}
  const plans=[],issues=[];
  for(const r of space().runtimes){
    const a=attachments.get(r.id),d=directories.get(r.id);if(!a&&!d)continue;

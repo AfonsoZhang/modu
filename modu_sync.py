@@ -30,6 +30,7 @@ import re
 import shutil
 import secrets
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -191,7 +192,54 @@ def locations(home, overrides=None):
     claude = appdata/"Claude"
     cfg = claude/"claude_desktop_config.json"
     add("claude-desktop", claude, cfg, "json", {}, [cfg, claude/"Preferences"])
+    names = {"codex":"Codex", "opencode":"OpenCode", "workbuddy":"WorkBuddy", "zcode":"ZCode",
+             "deepseek":"DeepSeek Harness", "cline-desktop":"Cline", "claude-desktop":"Claude"}
+    for rt, name in names.items():
+        if sys.platform == "win32":
+            roots = [data/"Programs", home/"AppData"/"Local"/"Programs", data]
+            roots.extend(Path(env[k]) for k in ("ProgramFiles","ProgramFiles(x86)") if env.get(k))
+            paths = [root/name/(name+".exe") for root in roots]
+        elif sys.platform == "darwin":
+            paths = [root/(name+".app")/"Contents"/"Info.plist" for root in (home/"Applications",Path("/Applications"))]
+        else:
+            roots = [data, *(Path(p) for p in (env.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":") if p)]
+            filenames = {name+".desktop", name.lower()+".desktop"}
+            if rt in ("cline-desktop","opencode"):
+                filenames.add(("bot.cline.app" if rt=="cline-desktop" else "ai.opencode.desktop")+".desktop")
+            paths = [root/"applications"/filename for root in roots for filename in sorted(filenames)]
+        specs[rt]["app_paths"] = list(dict.fromkeys(paths))
     return specs
+
+# Match native Start menu identities. Browser shortcuts and generic executable names are ambiguous.
+WINDOWS_APP_IDS = {"codex":"OpenAI.Codex_2p2nqsd0c76g0!App", "claude-desktop":"Claude_pzs8sxrjxfjjc!Claude",
+                   "cline-desktop":"bot.cline.app", "opencode":"ai.opencode.desktop", "deepseek":"com.deepseek.dsh",
+                   "workbuddy":"WorkBuddy.WorkBuddy", "zcode":"dev.zcode.app", "antigravity":"electron.app.Antigravity"}
+
+def windows_start_apps():
+    exe = Path(os.environ.get("SystemRoot","C:/Windows"))/"System32/WindowsPowerShell/v1.0/powershell.exe"
+    command = "Get-StartApps -ErrorAction Stop | Select-Object -ExpandProperty AppID"
+    result = subprocess.run([str(exe),"-NoProfile","-NonInteractive","-Command",command], check=True,
+                            capture_output=True, timeout=12, creationflags=subprocess.CREATE_NO_WINDOW)
+    return set(result.stdout.decode("utf-8",errors="replace").lower().splitlines())
+
+def first_marker(paths, files_only=False):
+    limited = False
+    for path in paths:
+        if path is None:
+            continue
+        try:
+            mode = path.stat().st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            limited = True
+            continue
+        if stat.S_ISREG(mode) or (not files_only and stat.S_ISDIR(mode)):
+            return str(path), limited
+    return None, limited
+
+def profile_marker(spec):
+    return first_marker(spec.get("markers",[spec["root"],spec["config"]]))
 
 DSH_PLUGIN = "@deepseek-ai/dsh-mcp-manager/server"
 DSH_NAME = re.compile(r"[A-Za-z0-9_-]{1,32}")
@@ -491,6 +539,26 @@ class Manager:
         self.pending={}
         self.lock=threading.Lock()
 
+    def detect(self):
+        start_ids, warnings = set(), []
+        if sys.platform == "win32":
+            try:
+                start_ids = windows_start_apps()
+            except (OSError, subprocess.SubprocessError):
+                warnings.append("未能读取 Windows 开始菜单，已检查常见安装和配置目录。")
+        reports = []
+        for rt,spec in self.specs.items():
+            profile, profile_limited = profile_marker(spec)
+            application, app_limited = first_marker(spec.get("app_paths",()), files_only=True)
+            app_id = WINDOWS_APP_IDS.get(rt)
+            if not application and app_id and app_id.lower() in start_ids:
+                application = "Windows 开始菜单 · "+app_id
+            limited = profile_limited or app_limited or bool(app_id and warnings)
+            status = "installed" if application else "profile" if profile else "unknown" if limited else "absent"
+            reports.append({"id":rt, "name":spec.get("name",NAMES.get(rt,rt)), "platform":"desktop",
+                            "kind":"standalone-agent","status":status, "application":application,"profile":profile})
+        return {"runtimes":reports,"warnings":warnings}
+
     def inspect(self):
         result={}
         indexed={rt:host_paths(spec) for rt,spec in self.specs.items()}
@@ -498,8 +566,9 @@ class Manager:
         for rt,s in self.specs.items():
             record={"id":rt,"platform":"desktop","kind":"standalone-agent","name":s.get("name",NAMES.get(rt,rt)),"rows":[],"status":"ready","issues":[]}
             result[rt]=record
-            markers=s.get("markers",[s["root"],s["config"]])
-            if not any(p is not None and p.exists() for p in markers):
+            marker, limited = profile_marker(s)
+            if not marker:
+                if limited:record["issues"].append("无法访问桌面配置目录")
                 record["status"]="absent";continue
             if s["config"] is not None:
                 record["file"]=str(s["config"])
@@ -806,6 +875,8 @@ def start_server(folder, specs, port=47635):
                 if self.headers.get_content_type()!="application/json":raise ValueError("请求格式无效")
                 args=json.loads(self.rfile.read(n))
                 if args.get("scope")!="desktop":raise ValueError("请重新打开新版 Modu 桌面同步页面")
+                if self.path=="/api/detect":
+                    return self.api(200,{"scope":"desktop",**manager.detect()})
                 with manager.lock:
                     if self.path=="/api/plan":
                         value=manager.plan(args.get("edits",[]),args.get("share") is True,args.get("blocked",[]),args.get("skills") is True)

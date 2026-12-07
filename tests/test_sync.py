@@ -99,6 +99,10 @@ class SyncTests(unittest.TestCase):
             head,out=conn.reply.split(b"\r\n\r\n",1)
             self.assertIn(b"200 OK",head);return out
         self.assertEqual(request("GET","/"),b"<html>Modu</html>")
+        detection=json.loads(request("POST","/api/detect"))
+        self.assertEqual(detection["scope"],"desktop")
+        self.assertEqual({r["id"] for r in detection["runtimes"]},set(self.specs))
+        self.assertNotIn("token",detection)
         plan=json.loads(request("POST","/api/plan",{"share":True}))
         self.assertTrue(json.loads(request("POST","/api/apply",{"token":plan["token"]}))["done"])
 

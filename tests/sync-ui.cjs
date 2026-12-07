@@ -9,6 +9,8 @@ const script=html.match(/<script>\s*([\s\S]*?)<\/script>/)[1];run(script);
 (async()=>{
 assert.match(node("#main").innerHTML,/同步所有运行环境/);
 await run("runSync()");assert.match(node("#dialog").innerHTML,/下载本机启动器/);
+await run('action({dataset:{act:"detect"}})');assert.match(node("#dialog").innerHTML,/Start-Modu.cmd/);
+assert.equal(calls.length,0);
 run('nativeToken="test"');
 const row={type:"MCP",name:"filesystem",key:"filesystem",enabled:true,config:{command:"node"},rev:"first"};
 const runtime={id:"workbuddy",name:"WorkBuddy",platform:"desktop",status:"ready",issues:[],rows:[row],format:"json"};
@@ -33,5 +35,26 @@ c.fetch=async(url)=>{calls.push([url]);return {ok:true,json:async()=>({token:"st
 await run("runSync()");
 assert.deepEqual(calls.slice(before).map(x=>x[0]),["/api/plan"]);
 assert.match(node("#dialog").innerHTML,/新版|本版启动器/);
+// A fresh page, opened by the launcher, must detect automatically with no sync or workspace write.
+const bootData=new Map([["modu.quick-sync.v1","yes"]]),bootCalls=[];
+const oldPersonal={runtimes:[{id:"workbuddy",name:"WorkBuddy"}],entries:[{id:"keep",name:"Personal",type:"Skill",bindings:[{runtime:"workbuddy",enabled:true}]}],log:[]};
+const storageKey="modu.workspace.desktop.v1";
+bootData.set(storageKey,JSON.stringify({schema:1,active:"demo",spaces:{demo:{entries:["obsolete"]},personal:oldPersonal}}));
+const boot=vm.createContext({...c,document:c.document,location:{protocol:"http:",hostname:"127.0.0.1",hash:"#modu=test",pathname:"/"},URLSearchParams,
+  history:{replaceState(){}},sessionStorage:{getItem(){},setItem(){}},localStorage:{getItem:k=>bootData.get(k)??null,setItem:(k,v)=>bootData.set(k,v)},
+  fetch:async url=>{bootCalls.push(url);return {ok:true,json:async()=>({scope:"desktop",warnings:[],runtimes:[
+    {id:"workbuddy",platform:"desktop",name:"WorkBuddy",status:"installed",application:"work.exe",profile:null},
+    {id:"cline-desktop",platform:"desktop",name:"Cline Desktop",status:"absent",application:null,profile:null}
+  ]})}}});
+vm.runInContext(script,boot);
+await new Promise(resolve=>setImmediate(resolve));
+assert.deepEqual(bootCalls,["/api/detect"]);
+assert.deepEqual(Object.keys(JSON.parse(bootData.get(storageKey)).spaces),["personal"]);
+assert.equal(JSON.parse(bootData.get(storageKey)).spaces.personal.entries[0].id,"keep");
+assert.ok(vm.runInContext('environmentStrip().includes("发现 1 个桌面应用")',boot));
+assert.ok(!node("#side").innerHTML.includes("Cline Desktop"));
+assert.ok(vm.runInContext('runtimesPage().includes("未检测到")',boot));
+await vm.runInContext('detectEnvironments()',boot);
+assert.deepEqual(bootCalls,["/api/detect","/api/detect"]);
 console.log("PASS one-click plan and apply; bundled app startup, launcher fallback, scan, native metadata persistence, scoped changes, apply, disabled tombstones, remembered sharing, conflicts and explicit adoption.");
 })().catch(e=>{console.error(e);process.exitCode=1});
