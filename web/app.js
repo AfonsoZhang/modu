@@ -144,7 +144,7 @@ async function importFile(file,rt,handle=null){
  }
  const items=parseServers(data);
  change((s,d)=>{for(const item of items)mergeDetected(s,rt,item);d.active="personal"},"从 "+file.name+" 导入 "+items.length+" 个 MCP 服务","personal");
- if(handle)attachments.set(rt,{handle,rawText,name:file.name,keys:Object.keys(data.mcpServers)});
+ if(handle)attachments.set(rt,{handle,rawText,name:file.name,keys:items.map(item=>item.key)});
  else attachments.delete(rt);
  resetFilters();page="catalog";runtime=rt;finish("已导入 "+items.length+" 个 MCP 服务");
 }
@@ -168,8 +168,11 @@ function mcpModal(rt){
  '<button type="button" class="primary" data-act="download-mcp" data-id="'+esc(rt)+'">'+icon("download",16)+'下载 JSON</button></div>');}
 function writePlan(rt,a){
  const obj=parseJson(a.rawText),before=obj.mcpServers,current=mcpEntries(space(),rt),next=new Map(Object.entries(before));
- for(const k of a.keys)next.delete(k);
- for(const [k,v] of Object.entries(current))next.set(k,v);
+ for(const k of a.keys)if(!hostMcp(before[k]))next.delete(k);
+ for(const [k,v] of Object.entries(current)){
+   if(hostMcp(before[k])||(rt==="copilot"&&k==="github-mcp-server"&&!Object.hasOwn(before,k)))continue;
+   next.set(k,v);
+ }
  const after=Object.fromEntries(next),added=[],changed=[],removed=[];
  for(const k of Object.keys(after)){if(!Object.hasOwn(before,k))added.push(k);else if(JSON.stringify(before[k])!==JSON.stringify(after[k]))changed.push(k)}
  for(const k of Object.keys(before))if(!Object.hasOwn(after,k))removed.push(k);

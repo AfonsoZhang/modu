@@ -21,6 +21,7 @@ async function nativeRequest(route,body){
 function editsForNative(s){
  const edits=[],blocked=[];
  for(const e of s.entries)for(const b of e.bindings){
+   if(hostItem(e)||hostItem(b))continue;
    if(!b.enabled&&e.type==="MCP"&&b.key)blocked.push([b.runtime,b.key]);
    if(b.native&&nativeValue(b)!==b.native.base){
      if(e.type==="MCP"&&(b.key!==b.native.key||!isObject(b.config)))throw Error(e.name+" 的原生 MCP 键名或配置已移除，请恢复原键名后同步。");
@@ -38,7 +39,9 @@ function settleNative(s,reports,done=[],adopt=false){
    if(!s.runtimes.some(r=>r.id===report.id))s.runtimes.push({id:report.id,name:report.name,glyph:"terminal",color:"slate"});
    const seen=new Set();
    const excluded=new Set(report.excluded||[]);
-   for(const e of s.entries)e.bindings=e.bindings.filter(b=>b.runtime!==report.id||!(hostItem(b)||excluded.has(b.native?.key)||excluded.has(b.path)));
+   const protectedMcp=new Set(report.excludedMcp||[]);
+   for(const e of s.entries)e.bindings=e.bindings.filter(b=>b.runtime!==report.id||!(hostItem(b)||
+     (e.type==="MCP"?protectedMcp.has(b.key):excluded.has(b.native?.key)||excluded.has(b.path))));
    for(const row of report.rows){
      if(hostItem(row))continue;
      const rt=report.id,code=syncKey(rt,row.type,row.key);seen.add(code);
@@ -180,7 +183,8 @@ async function applyBrowser(){
      p.item.rawText=p.plan.text;p.item.keys=p.plan.keys;done.push(...p.detail.map(t=>rtName(p.rt)+" · "+t));
    }else{
      if(await p.item.root.requestPermission({mode:"readwrite"})!=="granted")throw Error("未获得目录写入权限。");
-     for(const i of p.plan){await renameDefinition(i.record,i.enabled);i.record.enabled=i.enabled;done.push(rtName(p.rt)+" · "+i.path)}
+     const excluded=await directoryExclusions(p.item.root,p.rt);
+     for(const i of p.plan){if(!excluded||excluded(i.path))continue;await renameDefinition(i.record,i.enabled);i.record.enabled=i.enabled;done.push(rtName(p.rt)+" · "+i.path)}
    }
  }catch(e){issues.push({rt:p.rt,text:e.message})}
  change(()=>{},"同步已连接环境，已应用 "+done.length+" 项变更");render();lastSync=null;

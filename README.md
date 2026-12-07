@@ -43,6 +43,8 @@ macOS 或 Linux 如使用 `python3`，将命令中的 `python` 换成 `python3`�
 
 个人清单会过滤能确认来源的宿主预置项，包括系统 Skill 目录、宿主内置插件缓存、WorkBuddy 标记为 `builtin` 的文件和与 Hermes 分发清单哈希相符的 Skill。过滤在生成清单与分发计划时生效。手动安装的官方扩展仍可管理，新工作区默认打开个人清单。
 
+同步会核对来源和目标。共享目录中的预置 Skill、指向宿主内置组件的 MCP 和夹带预置扩展的 Skill 包会跳过。目标已有同名预置项时也会跳过写入。应用预览时再次检查来源，以宿主当前的记录为准。
+
 ### DeepSeek Harness
 
 Modu 发现 `DSH_HOME`（默认 `~/.dsh`）后同步其个人 Skill，也读取 `DSH_AGENTS_HOME/skills`（默认 `~/.agents/skills`）。目录型 Skill 可以跨环境分发，单文件 Skill 可在原环境登记和启停。

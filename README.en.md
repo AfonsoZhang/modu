@@ -31,6 +31,8 @@ To register another compatible runtime, copy `modu-runtimes.example.json` to `mo
 
 Modu hides host-provided items from inventory and distribution when their origin is identifiable from reserved directories, WorkBuddy's builtin source records or matching Hermes bundled-package hashes. User-installed official extensions remain manageable. New workspaces open the personal inventory.
 
+Sync checks both endpoints. A preset stays excluded across shared directories, and an MCP entry that invokes a bundled component stays local. A package that embeds a known preset is skipped as a whole. Distribution respects reserved names at the destination and rechecks ownership when applying a preview.
+
 DeepSeek Harness discovers personal Skills in `DSH_HOME/skills` and shared Skills in `DSH_AGENTS_HOME/skills`. These default to `~/.dsh/skills` and `~/.agents/skills`. Modu can distribute directory packages and manage flat Markdown Skills locally. MCP distribution produces a separate `modu-mcp.patch.yml` under the Harness home with one official `@deepseek-ai/dsh-mcp-manager/server` row per service. Load it using a profile that mounts MCP Manager, for example `dsh --profile web --patch "<absolute patch path>"`. The sync panel displays the actual path. Other profiles and live registrations are managed in Harness. [Official MCP Manager](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/mcp/mcp-manager)
 
 ## Build and test

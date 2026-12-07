@@ -63,10 +63,18 @@ function hostPath(path){
  const normalized=String(path||"").replaceAll("\\","/");
  return /(?:^|\/)(?:(?:[\w-]*skills\/)?\.system|(?:plugins\/cache|cache|plugins)\/(?:openai-bundled|openai-primary-runtime)|(?:resources\/)?plugins\/workbuddy-builtin)(?:\/|$)/i.test(normalized);
 }
-function hostItem(item){
+function hostMetadata(item){
  if(!item)return false;
- return item.isBuiltin===true||item.bundled===true||["builtin","built-in","bundled","openclaw-bundled"].includes(item.source)
-   ||hostPath(item.path)||(!item.key&&hostPath(item.native?.key));
+ const origins=["builtin","built-in","bundled","openclaw-bundled","preinstalled"];
+ return ["isBuiltin","isBuiltIn","bundled","isBundled"].some(key=>item[key]===true)||[item.source,item.origin].some(origin=>origins.includes(origin));
+}
+function hostMcp(config){
+ if(!isObject(config))return false;
+ const cmd=Array.isArray(config.command)?config.command:[config.command];
+ return hostMetadata(config)||cmd.concat(Array.isArray(config.args)?config.args:[]).some(arg=>typeof arg==="string"&&hostPath(arg));
+}
+function hostItem(item){
+ return !!item&&(hostMetadata(item)||hostMcp(item.config)||hostPath(item.path)||(!item.key&&hostPath(item.native?.key)));
 }
 function cleanSpace(input){
  if(!isObject(input)||!Array.isArray(input.runtimes)||!Array.isArray(input.entries))throw Error("文件缺少运行环境或扩展清单。");
@@ -111,7 +119,7 @@ function mergeDetected(s,rt,item){
 }
 function parseServers(data){
  if(!isObject(data)||!isObject(data.mcpServers))throw Error("请选择含 mcpServers 对象的 JSON 配置，或 Modu 工作区备份。");
- return Object.entries(data.mcpServers).map(([key,config])=>{
+ return Object.entries(data.mcpServers).filter(([,config])=>!hostMcp(config)).map(([key,config])=>{
  if(!key.trim()||!isObject(config))throw Error("MCP 服务条目无效。");
  return {name:key,type:"MCP",key,config,description:typeof config.description==="string"?config.description:"从本地 MCP 配置导入。"};
  });
@@ -130,6 +138,6 @@ function directoryItem(path){
 }
 function mcpEntries(s,rt){
  const entries=[];
- for(const e of s.entries){const b=e.bindings.find(b=>b.runtime===rt);if(e.type==="MCP"&&b?.enabled&&b.key&&b.config)entries.push([b.key,b.config])}
+ for(const e of s.entries){const b=e.bindings.find(b=>b.runtime===rt);if(e.type==="MCP"&&b?.enabled&&b.key&&b.config&&!hostItem(e)&&!hostItem(b))entries.push([b.key,b.config])}
  return Object.fromEntries(entries);
 }

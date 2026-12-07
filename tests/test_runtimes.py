@@ -104,6 +104,88 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.manager.plan([stale],False)["actions"],[])
         self.assertEqual(seed.read_text(),"preinstalled")
 
+    def test_same_name_host_skill_protects_target_and_shared_destination(self):
+        codex=self.specs["codex"]
+        self.write(codex["dirs"]["codex-skills"]/".system"/"review"/"SKILL.md","factory")
+        self.write(self.specs["claude"]["dirs"]["skills"]/"review"/"SKILL.md","personal")
+        self.write(self.specs["gemini"]["config"],"{}")
+        self.specs["kimi"]["root"].mkdir()
+        self.specs["workbuddy"]["root"].mkdir()
+        p=self.manager.plan([],False,skills=True)
+        self.assertNotIn("codex",{a["rt"] for a in p["actions"]})
+        self.assertTrue(any(a["rt"]=="workbuddy" for a in p["actions"]))
+        self.assertEqual(self.manager.apply(p["token"])["issues"],[])
+        self.assertFalse((codex["dirs"]["skills"]/"review").exists())
+
+    def test_source_becoming_builtin_cancels_pending_copy_and_rename(self):
+        work=self.specs["workbuddy"]
+        other=self.specs["cursor"]
+        other["root"].mkdir()
+        source=work["dirs"]["skills"]/"demo"/"SKILL.md"
+        self.write(source,"user")
+        p=self.manager.plan([],False,skills=True)
+        row=self.manager.inspect()["workbuddy"]["rows"][0]
+        rename=self.manager.plan([{**row,"rt":"workbuddy","enabled":False}],False)
+        self.write(work["skill_index"],json.dumps({"results":[{"source":"builtin","filePath":str(source)}]}))
+        for plan in (p,rename):
+            self.assertTrue(plan["actions"])
+            self.assertEqual(self.manager.apply(plan["token"])["done"],[])
+        self.assertTrue(source.is_file())
+        self.assertFalse((other["dirs"]["skills"]/"demo").exists())
+
+    def test_shared_alias_and_outside_index(self):
+        wb=self.specs["workbuddy"]
+        shared=self.specs["codex"]["dirs"]["skills"]
+        factory=shared/"factory"/"SKILL.md"
+        external=self.home/"app"/"skills"/"notes"/"SKILL.md"
+        self.write(factory,"host")
+        self.write(self.specs["claude"]["dirs"]["skills"]/"notes"/"SKILL.md","user")
+        self.specs["codex"]["root"].mkdir()
+        self.write(wb["skill_index"],json.dumps({"results":[{"source":"builtin","filePath":str(p)} for p in (external,factory)]}))
+        plan=self.manager.plan([],False,skills=True)
+        self.assertFalse(any(a["key"]=="factory" or a["rt"]=="workbuddy" for a in plan["actions"]))
+        self.assertEqual(self.manager.apply(plan["token"])["issues"],[])
+        self.assertFalse((wb["dirs"]["skills"]/"notes").exists())
+
+    def test_builtin_mcp_is_never_a_source_or_a_target(self):
+        source=self.specs["claude"]["config"]
+        target=self.specs["cursor"]["config"]
+        self.write(source,json.dumps({"mcpServers":{"a":{"command":"fixture"},"b":{"command":"other"}}}))
+        protected={"command":"host","isBuiltin":True}
+        self.write(target,json.dumps({"mcpServers":{"a":protected}}))
+        self.specs["workbuddy"]["root"].mkdir()
+        stale={"rt":"cursor","type":"MCP","key":"a","enabled":False,"config":{"command":"host"},"rev":"old"}
+        plan=self.manager.plan([stale],True)
+        self.assertFalse(any(a["rt"]=="cursor" and a["key"]=="a" for a in plan["actions"]))
+        self.assertTrue(any(a["key"]=="b" for a in plan["actions"]))
+        self.write(source,json.dumps({"mcpServers":{"a":{"command":"fixture"},"b":{"command":"/app/plugins/workbuddy-builtin/bin/server"}}}))
+        result=self.manager.apply(plan["token"])
+        self.assertFalse(any(a["key"]=="b" for a in result["done"]))
+        self.assertEqual(m.load_config(self.specs["cursor"])["servers"],{"a":protected})
+
+    def test_copilot_implicit_server_is_not_shadowed(self):
+        copilot=self.specs["copilot"]
+        copilot["root"].mkdir()
+        self.write(self.specs["claude"]["config"],'{"mcpServers":{"github-mcp-server":{"command":"custom"}}}')
+        p=self.manager.plan([],True)
+        self.assertEqual(p["actions"],[])
+        self.assertFalse(copilot["config"].exists())
+        self.write(copilot["config"],'{"mcpServers":{"github-mcp-server":{"type":"local","command":"user","tools":["*"]}}}')
+        self.assertEqual(self.manager.inspect()["copilot"]["rows"][0]["config"]["command"],"user")
+
+    def test_user_package_cannot_carry_a_nested_preset(self):
+        skill=self.specs["workbuddy"]["dirs"]["skills"]/"personal"
+        self.write(skill/"SKILL.md","user")
+        embedded=skill/"payload"/"factory"/"SKILL.md"
+        self.write(embedded,"factory")
+        self.write(self.specs["workbuddy"]["skill_index"],json.dumps({"results":[{"source":"builtin","filePath":str(embedded)}]}))
+        dest=self.specs["cursor"]["root"]
+        dest.mkdir()
+        p=self.manager.plan([],False,skills=True)
+        self.assertEqual(p["actions"],[])
+        self.assertTrue(p["issues"])
+        self.assertFalse((dest/"skills"/"personal").exists())
+
 
 if __name__=="__main__":
     unittest.main()

@@ -24,6 +24,12 @@ assert.equal(run('directoryItem("folder/node_modules/notes/SKILL.md")'),null);
 for(const p of ["skills/.system/notes/SKILL.md","plugins/cache/openai-bundled/pkg/1/skills/notes/SKILL.md","resources/plugins/workbuddy-builtin/skills/notes/SKILL.md"])
  assert.equal(run("directoryItem("+JSON.stringify(p)+")"),null);
 assert.ok(run('directoryItem("plugins/cache/my-market/notes/1/skills/notes/SKILL.md")'));
+assert.equal(run('parseServers({mcpServers:{preset:{command:"host",source:"builtin"},mine:{command:"my-server"}}}).length'),1);
+assert.equal(run('editsForNative({entries:[{type:"MCP",bindings:[{runtime:"claude",enabled:true,key:"host",config:{command:"/app/resources/plugins/workbuddy-builtin/server"}}]}]}).edits.length'),0);
+assert.ok(run('JSON.parse(writePlan("claude",{rawText:JSON.stringify({mcpServers:{fs:{command:"host",isBuiltin:true}}}),keys:["fs"]}).text).mcpServers.fs.isBuiltin'));
+const offlineFilter=await run('directoryExclusions({name:".workbuddy",async getFileHandle(){return {async getFile(){return new Blob([JSON.stringify({results:[{source:"builtin",filePath:"/home/me/.workbuddy/skills/factory/SKILL.md"}]})])}}}},"workbuddy")');
+assert.ok(offlineFilter(".workbuddy/skills/factory/SKILL.md"));assert.ok(!offlineFilter(".workbuddy/skills/mine/SKILL.md"));
+assert.equal(await run('directoryExclusions({name:"nested"},"workbuddy")'),null);
 assert.equal(run('cleanSpace({runtimes:DEFAULT_RUNTIMES,entries:[{id:"one",name:"notes",type:"Skill",bindings:[{runtime:"codex",enabled:true,path:"skills/.system/notes/SKILL.md"},{runtime:"claude",enabled:true,path:"skills/notes/SKILL.md"}]}]}).entries[0].bindings.length'),1);
 assert.deepEqual([...run('artFor("constructor")')],["box","lilac"]);
 run('change(s=>mergeDetected(s,"gemini",{name:"Test Notes",type:"Skill",path:"other/notes/SKILL.md"}),"test")');assert.equal(run('space().entries[0].bindings.length'),2);

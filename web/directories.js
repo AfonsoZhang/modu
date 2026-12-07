@@ -1,8 +1,24 @@
 "use strict";
 const directories=new Map(), disabledSuffix=".modu-disabled";
+async function directoryExclusions(root,rt){
+ if(rt==="workbuddy"&&root.name.toLowerCase()===".workbuddy"){
+   const index=await getHandleIfPresent(root,".skill-list-cache.json");if(!index)return null;
+   const {results}=JSON.parse(await (await index.getFile()).text());
+   if(!Array.isArray(results))throw Error("无法读取 WorkBuddy 的扩展来源。");
+   const paths=results.filter(hostMetadata).map(row=>String(row.filePath||"").replaceAll("\\","/").toLowerCase());
+   return p=>paths.some(path=>path.endsWith("/"+p.toLowerCase())||path===p.toLowerCase());
+ }
+ if(rt==="hermes"&&(root.name==="skills"||root.name===".hermes")){
+   const skills=root.name==="skills"?root:await root.getDirectoryHandle("skills");
+   const manifest=await getHandleIfPresent(skills,".bundled_manifest");if(!manifest)return null;
+   const names=new Set((await (await manifest.getFile()).text()).split(/\r?\n/).map(line=>line.trim().split(":")[0]).filter(Boolean));
+   return path=>/\/SKILL\.md$/i.test(path)&&names.has(path.split("/").at(-2));
+ }
+ return ["workbuddy","hermes"].includes(rt)?null:()=>false;
+}
 async function discoverDirectory(rt){
  let root;try{root=await window.showDirectoryPicker({mode:"read"})}catch(err){if(err.name==="AbortError")return;if(err.name==="SecurityError")throw Error("当前窗口无法连接目录。可使用「扫描扩展目录」导入清单。");throw err}
- const records=new Map(),items=[];
+ const records=new Map(),items=[],excluded=await directoryExclusions(root,rt);
  async function walk(dir,path){
  for await(const [name,handle] of dir.entries()){
    if(handle.kind==="directory"){
@@ -11,23 +27,23 @@ async function discoverDirectory(rt){
    }
    const disabled=name.endsWith(disabledSuffix),base=disabled?name.slice(0,-disabledSuffix.length):name;
    const item=directoryItem(path+"/"+base);
-   if(!item)continue;
+   if(!item||excluded?.(item.path))continue;
    if(records.has(item.path))throw Error("同时发现启用和停用文件："+item.path+"。请先核对目录。");
    item.enabled=!disabled;
-   if(["Skill","Command","Agent","Rule"].includes(item.type))records.set(item.path,{parent:dir,base,enabled:!disabled});
+   if(excluded&&["Skill","Command","Agent","Rule"].includes(item.type))records.set(item.path,{parent:dir,base,enabled:!disabled});
    items.push(item);
  }
  }
  await walk(root,root.name);
  if(!items.length)throw Error("目录中没有可识别的扩展定义文件。");
  change((s,d)=>{for(const item of items)mergeDetected(s,rt,item);d.active="personal"},"连接扩展目录 "+root.name,"personal");
- directories.set(rt,{root,records});resetFilters();runtime=rt;page="catalog";finish("已连接 "+root.name+" · "+items.length+" 个扩展文件");
+ directories.set(rt,{root,records});resetFilters();runtime=rt;page="catalog";finish(excluded?"已连接 "+root.name+" · "+items.length+" 个扩展文件":"已读取目录。使用本机启动器可核对宿主预置来源并同步。");
 }
 function directoryPlan(rt){
  const dir=directories.get(rt);if(!dir||db.active!=="personal")throw Error("请先连接扩展目录。");
  const result=[];
  for(const e of space().entries){
- const b=e.bindings.find(b=>b.runtime===rt);if(!b?.path)continue;const record=dir.records.get(b.path);
+ const b=e.bindings.find(b=>b.runtime===rt);if(!b?.path||hostItem(e)||hostItem(b))continue;const record=dir.records.get(b.path);
  if(record&&record.enabled!==b.enabled)result.push({name:e.name,path:b.path,record,enabled:b.enabled});
  }
  return result;
@@ -57,8 +73,9 @@ async function renameDefinition(record,enabled){
 async function applyDirectory(rt){
  const dir=directories.get(rt),plan=directoryPlan(rt);if(!plan.length)return directoryPreview(rt);
  if(await dir.root.requestPermission({mode:"readwrite"})!=="granted")throw Error("浏览器未授予目录写入权限。");
+ const excluded=await directoryExclusions(dir.root,rt);
  let count=0;
- try{for(const item of plan){await renameDefinition(item.record,item.enabled);item.record.enabled=item.enabled;count++}}
+ try{for(const item of plan){if(!excluded||excluded(item.path))continue;await renameDefinition(item.record,item.enabled);item.record.enabled=item.enabled;count++}}
  catch(err){if(count)change(()=>{},"目录已应用 "+count+" 项，随后中断");directoryPreview(rt);throw Error("已完成 "+count+" 项。"+err.message)}
  change(()=>{},"向 "+dir.root.name+" 应用 "+count+" 项启停变更");finish("已应用 "+count+" 项目录变更");
 }

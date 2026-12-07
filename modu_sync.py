@@ -189,6 +189,7 @@ def locations(home, overrides=None):
     add("cursor", cursor, cursor/"mcp.json", ["skills"])
     copilot = Path(env.get("COPILOT_HOME") or home/".copilot")
     add("copilot", copilot, copilot/"mcp-config.json", ["skills","agents"], fmt="copilot")
+    specs["copilot"]["builtin_mcp"] = {"github-mcp-server"}
     if sys.platform == "win32":
         appdata = Path(env.get("APPDATA") or home/"AppData"/"Roaming")
     elif sys.platform == "darwin":
@@ -304,6 +305,19 @@ def safe_file(path):
 
 HOST_PATH = re.compile(r"(?:^|/)(?:(?:[\w-]*skills/)?\.system|(?:plugins/cache|cache|plugins)/(?:openai-bundled|openai-primary-runtime)|(?:resources/)?plugins/workbuddy-builtin)(?:/|$)",re.I)
 
+def host_mcp(conf):
+    if not isinstance(conf,dict):
+        return False
+    origins=("builtin","built-in","bundled","openclaw-bundled","preinstalled")
+    if (any(conf.get(k) is True for k in ("isBuiltin","isBuiltIn","bundled","isBundled"))
+            or any(conf.get(k) in origins for k in ("source","origin"))):
+        return True
+    cmd=conf.get("command")
+    argv=cmd if isinstance(cmd,list) else [cmd]
+    args=conf.get("args",[])
+    return any(isinstance(arg,str) and HOST_PATH.search(arg.replace("\\","/"))
+               for arg in [*argv,*(args if isinstance(args,list) else [])])
+
 def host_paths(spec):
     index=spec.get("skill_index")
     if not index or not index.is_file() or index.stat().st_size>LIMIT:
@@ -337,13 +351,17 @@ def matches_seed(folder, expected):
                     hasher.update(block)
     return hasher.hexdigest()==expected
 
-def definitions(spec):
+def definitions(spec,builtins,own_builtins):
     items, files, excluded, reserved = [], {}, [], set()
-    builtins=host_paths(spec)
+    reserved.update(p.parent.name for p in own_builtins if p.name.lower()=="skill.md")
     seeded=bundled_hashes(spec)
     for group, root in spec["dirs"].items():
         if not root.is_dir() or root.is_symlink():
             continue
+        if group.endswith("skills"):
+            system=root/".system"
+            if system.is_dir() and not system.is_symlink():
+                reserved.update(p.parent.name for p in system.glob("*/SKILL.md"))
         for parent, dirs, names in os.walk(root,followlinks=False):
             parent = Path(parent)
             if HOST_PATH.search(parent.as_posix()):
@@ -374,7 +392,7 @@ def definitions(spec):
                 else:
                     continue
                 key = group+"/"+(parent/base).relative_to(root).as_posix()
-                if path in builtins or (kind=="Skill" and matches_seed(parent,seeded.get(label))):
+                if (parent/base) in builtins or (kind=="Skill" and matches_seed(parent,seeded.get(label))):
                     excluded.append(key)
                     if kind=="Skill":reserved.add(label)
                     continue
@@ -425,7 +443,7 @@ def present(row, fmt):
         return conf
     return conf if row["enabled"] else None
 
-def skill_tree(root):
+def skill_tree(root,protected=()):
     if root.is_symlink() or getattr(root,"is_junction",lambda:False)():
         raise ValueError("技能目录是链接")
     files={}
@@ -433,10 +451,14 @@ def skill_tree(root):
         parent=Path(parent)
         for name in dirs:
             p=parent/name
+            if HOST_PATH.search(p.as_posix()):
+                raise ValueError("技能包包含宿主预置目录，已跳过整包分发")
             if name in {".git","node_modules"} or p.is_symlink() or getattr(p,"is_junction",lambda:False)():
                 raise ValueError("技能包含独立仓库、依赖目录或链接")
         for name in names:
             p=parent/name
+            if p in protected:
+                raise ValueError("技能包包含宿主预置扩展，已跳过整包分发")
             if not safe_file(p) or name==".env" or name.startswith(".env."):
                 raise ValueError("技能包含链接或本机环境文件")
             rel=p.relative_to(root).as_posix()
@@ -467,6 +489,8 @@ class Manager:
 
     def inspect(self):
         result={}
+        indexed={rt:host_paths(spec) for rt,spec in self.specs.items()}
+        builtins=set().union(*indexed.values())
         for rt,s in self.specs.items():
             record={"id":rt,"name":s.get("name",NAMES.get(rt,rt)),"rows":[],"status":"ready","issues":[]}
             result[rt]=record
@@ -477,24 +501,52 @@ class Manager:
                 record["file"]=str(s["config"])
                 try:
                     cfg=load_config(s)
-                    rows=[mcp_row(k,v,cfg["fmt"]) for k,v in cfg["servers"].items() if isinstance(v,dict)]
+                    record["excludedMcp"]=[k for k,v in cfg["servers"].items() if host_mcp(v)]
+                    record["excludedMcp"].extend(s.get("builtin_mcp",set())-cfg["servers"].keys())
+                    rows=[mcp_row(k,v,cfg["fmt"]) for k,v in cfg["servers"].items() if isinstance(v,dict) and k not in record["excludedMcp"]]
                     record.update(cfg=cfg,format=cfg["fmt"])
                     record["rows"].extend(rows)
                 except (ValueError,OSError,TypeError) as err:
                     record["issues"].append("MCP 配置："+str(err))
             try:
-                rows, files, excluded, reserved=definitions(s)
+                rows, files, excluded, reserved=definitions(s,builtins,indexed[rt])
                 record["rows"].extend(rows)
                 record["files"]=files
                 record["excluded"]=excluded
                 record["reserved"]=reserved
             except (ValueError,OSError) as err:
                 record["issues"].append("扩展目录："+str(err))
+        # A shared file keeps its host ownership through every runtime that sees it.
+        protected=set(builtins)
+        for rt,r in result.items():
+            for key in r.get("excluded",[]):
+                group,rel=key.split("/",1)
+                protected.add(self.specs[rt]["dirs"][group]/rel)
+        if protected:
+            for r in result.values():
+                keep=[]
+                for row in r["rows"]:
+                    path=r.get("files",{}).get(row.get("path"))
+                    if path and path.with_name(path.name.removesuffix(MARK)) in protected:
+                        r["excluded"].append(row["key"])
+                        del r["files"][row["key"]]
+                        if row["type"]=="Skill":r["reserved"].add(row["name"])
+                    else:keep.append(row)
+                r["rows"]=keep
+        for r in result.values():r["protected_paths"]=protected
         return result
+
+    def reserved_target(self,target,snapshot):
+        if HOST_PATH.search(target.resolve().as_posix()):return True
+        for rt,r in snapshot.items():
+            if target.name not in r.get("reserved",()):continue
+            if any(target.parent==path for group,path in self.specs[rt]["dirs"].items() if group.endswith("skills")):
+                return True
+        return False
 
     @staticmethod
     def public(snapshot):
-        return [{k:v for k,v in r.items() if k not in {"cfg","files","index","reserved"}} for r in snapshot.values()]
+        return [{k:v for k,v in r.items() if k not in {"cfg","files","index","reserved","protected_paths"}} for r in snapshot.values()]
 
     def plan(self, edits, share, blocked=(), skills=False):
         snap=self.inspect()
@@ -507,6 +559,8 @@ class Manager:
             ops.append({"rt":rt,"type":kind,"key":key,"desired":desired,"old":old,"verb":verb})
         for e in edits:
             rt,kind,key=e["rt"],e["type"],e["key"]
+            if kind=="MCP" and (host_mcp(e.get("config")) or key in snap.get(rt,{}).get("excludedMcp",[])):
+                continue
             keyname=(rt,kind,key)
             if keyname in dirty:
                 raise ValueError("存在重复的同步目标")
@@ -549,7 +603,8 @@ class Manager:
                 if any(x is None for x in shapes) or any(x!=shapes[0] for x in shapes):
                     issues.append({"rt":"*","key":key,"text":"含专属字段或同名定义不同，跳过跨环境分发"});continue
                 for rt,r in snap.items():
-                    if (rt,key) in blocked or "cfg" not in r or key in r["cfg"]["servers"] or (rt,"MCP",key) in dirty:continue
+                    if ((rt,key) in blocked or "cfg" not in r or key in r["cfg"]["servers"]
+                            or key in r.get("excludedMcp",[]) or (rt,"MCP",key) in dirty):continue
                     if r["format"]=="dsh" and not DSH_NAME.fullmatch(key):
                         issues.append({"rt":rt,"key":key,"text":"服务名不符合 DeepSeek Harness 要求"});continue
                     conf=encode_portable(shapes[0],r["format"])
@@ -578,13 +633,15 @@ class Manager:
                     possible={root/name for group,root in dirs.items() if group.endswith("skills")}
                     if possible & occupied:continue
                     target=dirs["skills"]/name
+                    if self.reserved_target(target,snap):continue
                     if target.exists() or target.is_symlink():
                         issues.append({"rt":rt,"key":name,"text":"目标技能目录已存在，跳过分发"});continue
                     occupied.add(target);missing.append((rt,target))
                 if not missing and len(sources)<2:continue
                 try:
-                    source=sorted(sources)[0];stamp=skill_tree(source)
-                    if any(skill_tree(p)!=stamp for p in sources if p!=source):raise ValueError("同名技能包内容不同")
+                    protected=snap[entries[0][0]]["protected_paths"]
+                    source=sorted(sources)[0];stamp=skill_tree(source,protected)
+                    if any(skill_tree(p,protected)!=stamp for p in sources if p!=source):raise ValueError("同名技能包内容不同")
                     for rt,target in missing:
                         ops.append({"rt":rt,"type":"Skill","key":name,"verb":"分发","copy":(source,target,stamp)})
                 except (OSError,ValueError) as err:issues.append({"rt":"*","key":name,"text":str(err)})
@@ -635,6 +692,15 @@ class Manager:
         plan=self.pending.pop(token,None)
         if not plan or time.monotonic()-plan[0]>600:raise ValueError("预览已过期，请重新同步")
         _,snap,ops=plan
+        live=self.inspect() if ops else snap
+        eligible_sources={path.parent for rec in live.values() for path in rec.get("files",{}).values()
+                          if path.name.lower()=="skill.md"}
+        live_commands={}
+        for rec in live.values():
+            for row in rec["rows"]:
+                if row["type"]=="MCP" and row["enabled"]:
+                    args=portable(row["config"],rec["format"])
+                    if args is not None:live_commands.setdefault(row["key"],set()).add(tuple(args))
         done=[];errors=[]
         def report(batch,fn):
             try:
@@ -643,12 +709,24 @@ class Manager:
             except (ValueError,OSError,TypeError) as err:
                 errors.append({"rt":batch[0]["rt"],"key":", ".join(o["key"] for o in batch),"text":str(err)})
         for rt,r in snap.items():
-            mcp=[o for o in ops if o["rt"]==rt and o["type"]=="MCP"]
+            mcp=[]
+            for op in ops:
+                if op["rt"]!=rt or op["type"]!="MCP":continue
+                key=op["key"]
+                if key in live[rt].get("excludedMcp",[]):continue
+                if op["verb"]=="分发":
+                    args=portable(op["desired"]["config"],r["format"])
+                    if not args or live_commands.get(key)!={tuple(args)}:continue
+                mcp.append(op)
             if mcp:report(mcp,lambda:self.write_mcp(rt,r["cfg"],mcp))
             for op in ops:
                 if op["rt"]!=rt or op["type"]=="MCP":continue
                 if "copy" in op:
+                    source,target,_=op["copy"]
+                    if source not in eligible_sources or self.reserved_target(target,live) or "files" not in live[rt]:continue
+                    if any(source in p.parents for p in live[rt]["protected_paths"]):continue
                     report([op],lambda:copy_skill(*op["copy"]));continue
+                if op["key"] not in live[rt].get("files",{}):continue
                 def rename():
                     key=op["key"];old=op["old"];path=r["files"][key]
                     if not safe_file(path):raise ValueError("定义文件已移动")
