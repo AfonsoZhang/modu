@@ -1,0 +1,192 @@
+"use strict";
+let nativeToken="",syncBusy=false,lastSync=null;
+function initNative(){
+ if(typeof location==="undefined"||location.protocol!=="http:"||location.hostname!=="127.0.0.1")return;
+ const token=new URLSearchParams(location.hash.slice(1)).get("modu");
+ try{
+ if(token){sessionStorage.setItem("modu.native-session",token);history.replaceState(null,"",location.pathname)}
+ nativeToken=token||sessionStorage.getItem("modu.native-session")||"";
+ }catch{nativeToken=token||""}
+}
+initNative();
+const syncKey=(rt,type,key)=>JSON.stringify([rt,type,key]);
+function nativeValue(b){
+ function sorted(v){if(Array.isArray(v))return v.map(sorted);if(isObject(v))return Object.fromEntries(Object.keys(v).sort().map(k=>[k,sorted(v[k])]));return v}
+ return JSON.stringify([b.enabled,sorted(b.config??null),b.key??null])
+}
+async function nativeRequest(route,body){
+ let r;try{r=await fetch("/api/"+route,{method:"POST",headers:{"Content-Type":"application/json","X-Modu-Session":nativeToken},body:JSON.stringify(body),cache:"no-store"})}catch{throw Error("无法连接本机启动器，请检查其窗口是否仍在运行。")}
+ const output=await r.json();if(!r.ok)throw Error(output.error||"本机同步请求失败");return output;
+}
+function editsForNative(s){
+ const edits=[],blocked=[];
+ for(const e of s.entries)for(const b of e.bindings){
+   if(!b.enabled&&e.type==="MCP"&&b.key)blocked.push([b.runtime,b.key]);
+   if(b.native&&nativeValue(b)!==b.native.base){
+     if(e.type==="MCP"&&(b.key!==b.native.key||!isObject(b.config)))throw Error(e.name+" 的原生 MCP 键名或配置已移除，请恢复原键名后同步。");
+     edits.push({rt:b.runtime,type:e.type,key:b.native.key,rev:b.native.rev,enabled:b.enabled,...(e.type==="MCP"?{config:b.config}:{})});
+   }else if(!b.native&&e.type==="MCP"&&b.key&&b.config&&b.enabled){
+     edits.push({rt:b.runtime,type:"MCP",key:b.key,rev:"absent",enabled:true,config:b.config,portableInput:true});
+   }
+ }
+ return {edits,blocked};
+}
+function settleNative(s,reports,done=[],adopt=false){
+ const completed=new Set(done.map(x=>syncKey(x.rt,x.type,x.key)));
+ for(const report of reports){
+   if(report.status==="absent")continue;
+   if(!s.runtimes.some(r=>r.id===report.id))s.runtimes.push({id:report.id,name:report.name,glyph:"terminal",color:"slate"});
+   const seen=new Set();
+   for(const row of report.rows){
+     const rt=report.id,code=syncKey(rt,row.type,row.key);seen.add(code);
+     let e=s.entries.find(x=>x.type===row.type&&x.bindings.some(b=>b.runtime===rt&&(b.native?.key===row.key||(row.type==="MCP"?b.key===row.key:b.path===row.path))));
+     let b=e?.bindings.find(i=>i.runtime===rt);
+     const candidate={enabled:row.enabled,...(row.type==="MCP"?{key:row.key,config:row.config}:{path:row.path})};
+     let differing=b&&nativeValue(b)!==nativeValue(candidate);
+     if(b&&!b.native&&row.type==="MCP"&&b.enabled===row.enabled&&b.config&&["open1","open2","toml"].includes(report.format)){
+       const c=b.config;
+       if(Object.keys(c).every(k=>["type","command","args"].includes(k))&&typeof c.command==="string"&&(!c.type||c.type==="stdio")){
+         const converted=report.format.startsWith("open")?{type:"local",command:[c.command,...(c.args||[])]}:{command:c.command,args:c.args||[]};
+         if(nativeValue({...b,config:converted})===nativeValue(candidate))differing=false;
+       }
+     }
+     if(b&&differing&&!completed.has(code)&&!adopt&&((b.native&&nativeValue(b)!==b.native.base)||(!b.native&&row.type==="MCP")))continue;
+     if(!e){
+       e=s.entries.find(x=>x.name===row.name&&x.type===row.type&&!x.bindings.some(i=>i.runtime===rt));
+       if(!e){const [glyph,color]=artFor(row.type);e={id:uid(),name:row.name,type:row.type,description:"",glyph,color,version:"",created:Date.now(),bindings:[]};s.entries.push(e)}
+     }
+     if(!b){b={runtime:rt};e.bindings.push(b)}
+     Object.assign(b,candidate);b.native={key:row.key,rev:row.rev,base:nativeValue(b),format:report.format||""};
+   }
+   // A failed read cannot establish deletion. Retain the last known inventory.
+   if(report.issues.length)continue;
+   for(const e of s.entries){
+     e.bindings=e.bindings.filter(b=>{
+       if(b.runtime!==report.id||!b.native)return true;
+       const code=syncKey(b.runtime,e.type,b.native.key);if(seen.has(code))return true;
+       if(e.type==="MCP"&&(!b.enabled&&completed.has(code)||b.native.rev==="absent"&&!adopt)){
+         b.native.rev="absent";if(completed.has(code))b.native.base=nativeValue(b);return true;
+       }
+       return !adopt&&nativeValue(b)!==b.native.base;
+     });
+   }
+ }
+ s.entries=s.entries.filter(e=>e.bindings.length);
+}
+function syncList(reports,actions,issues,complete){
+ const s=db.spaces.personal;
+ const all=[...reports,...s.runtimes.filter(rt=>!reports.some(r=>r.id===rt.id)).map(rt=>({id:rt.id,name:rt.name,status:"unmapped",rows:[],issues:[]}))];
+ return '<div class="sync-list">'+all.map(r=>{
+ const count=actions.filter(a=>a.rt===r.id).length,errors=issues.filter(i=>i.rt===r.id).length+r.issues.length;
+ const info=r.status==="absent"?"未发现用户配置":r.status==="unmapped"?"未设置本机配置路径":r.rows.length+" 个扩展"+(count?" · "+count+(complete?" 项已应用":" 项待应用"):"");
+ return '<div class="sync-row"><span class="inline">'+rtIcon(s.runtimes.find(x=>x.id===r.id)||{})+esc(r.name)+'</span><span class="small">'+esc(info)+(errors?" · "+errors+" 项需核对":"")+'</span></div>'}).join("")+'</div>';
+}
+function syncIssues(issues){
+ if(!issues.length)return "";
+ return '<details class="sync-details" open><summary>需核对或已跳过 · '+issues.length+' 项</summary><ul>'+issues.map(i=>'<li>'+esc((i.rt==="*"?"跨环境":rtName(i.rt))+" · "+(i.key?i.key+" · ":"")+i.text)+'</li>').join("")+'</ul></details>';
+}
+function nativePanel(result,applied=false,done=[]){
+ const {runtimes,actions=[],issues=[]}=result;
+ const allIssues=[...issues,...runtimes.flatMap(r=>r.issues.map(text=>({rt:r.id,text})))];
+ const list=applied?done:actions,total=runtimes.reduce((n,r)=>n+r.rows.length,0),found=runtimes.filter(r=>r.status==="ready").length;
+ const changed=list.length?'<details class="sync-details" open><summary>'+(applied?"已应用":"待应用")+' · '+list.length+' 项</summary><ul>'+list.map(a=>'<li>'+esc(rtName(a.rt)+" · "+(a.verb||a.type)+" · "+a.key)+'</li>').join("")+'</ul></details>':"";
+ modal("同步所有运行环境",'<p class="hint">已读取 '+found+' 个本机运行环境，共 '+total+' 条扩展记录。清单已更新到个人工作区。</p>'+
+ syncList(runtimes,list,issues,applied)+changed+syncIssues(allIssues)+
+ '<label class="sync-share"><input type="checkbox" id="syncShare" '+((lastSync?.share??sharedPreferences().mcp)?"checked":"")+'> 向缺少该服务的环境分发兼容 MCP</label><p class="small">仅分发运行命令与参数一致的标准输入输出服务。已停用、含环境变量或专属配置的服务保留各自设置。</p>'+
+ '<label class="sync-share"><input type="checkbox" id="syncSkills" '+((lastSync?.skills??sharedPreferences().skills)?"checked":"")+'> 向缺少该技能的环境分发完整 Skill 包</label><p class="small">包含 SKILL.md、脚本与资源。同名包不同、目标已存在或含本机环境文件时跳过。</p>'+
+ quickOption()+
+ ((lastSync?.issues||[]).some(i=>i.text==="本机与工作区同时发生变化")?button("sync-adopt","采用本机版本解决冲突","","ghost"):"")+
+ '<div class="modal-actions">'+button("close","关闭","","ghost")+
+ (applied?button("sync-all","再次同步","history","outline"):actions.length?button("sync-apply","应用全部 "+actions.length+" 项变更","check","primary"):"")+'</div>');
+}
+async function syncNative(share=false,skills=false,quick=false){
+ const desired=editsForNative(db.spaces.personal);
+ const report=await nativeRequest("plan",{...desired,share,skills});
+ change((s,d)=>{settleNative(s,report.runtimes);d.active="personal"},"同步本机运行环境清单","personal");
+ lastSync={...report,share,skills,raw};resetFilters();render();if(quick&&report.actions.length)await applyNative();else nativePanel(report);
+}
+async function adoptNativeChanges(){
+ if(!lastSync||raw!==lastSync.raw)throw Error("工作区已变化，请重新核对。");
+ const conflicts=lastSync.issues.filter(i=>i.text==="本机与工作区同时发生变化");
+ change(s=>{
+   for(const item of conflicts){
+     const report=lastSync.runtimes.find(r=>r.id===item.rt);if(!report)continue;
+     for(const e of s.entries){
+       const b=e.bindings.find(b=>b.runtime===item.rt&&(b.native?.key===item.key||b.key===item.key));if(!b)continue;
+       const row=report.rows.find(r=>r.type===e.type&&r.key===item.key);
+       if(!row){e.bindings=e.bindings.filter(x=>x!==b);continue}
+       b.enabled=row.enabled;if(row.config){b.key=row.key;b.config=row.config}
+       b.native={key:row.key,rev:row.rev,base:nativeValue(b),format:report.format||""};
+     }
+   }
+   s.entries=s.entries.filter(e=>e.bindings.length);
+ },"采用本机版本解决 "+conflicts.length+" 项冲突","personal");
+ const prefs=sharedPreferences();await runSync(false,prefs.mcp===true,prefs.skills===true);
+}
+async function applyNative(){
+ if(!lastSync||raw!==lastSync.raw)throw Error("工作区已变化，请重新同步后核对。");
+ const issues=lastSync.issues;
+ const result=await nativeRequest("apply",{token:lastSync.token});
+ change(s=>settleNative(s,result.runtimes,result.done),"同步所有运行环境，已应用 "+result.done.length+" 项变更","personal");
+ lastSync=null;render();nativePanel({...result,issues:[...issues,...result.issues]},true,result.done);
+}
+function downloadLauncher(){
+ const source=document.getElementById("native-helper")?.textContent;
+ if(!source)throw Error("请使用完整的 Modu.html 获取本机启动器。");
+ const a=document.createElement("a"),url=URL.createObjectURL(new Blob([source],{type:"text/plain;charset=utf-8"}));
+ a.href=url;a.download="modu_sync.py";a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
+}
+function automaticSync(){try{return localStorage.getItem("modu.quick-sync.v1")==="yes"}catch{return false}}
+function quickOption(){return '<label class="sync-share"><input type="checkbox" id="syncQuick" '+(automaticSync()?"checked":"")+'> 下次点击同步时，直接应用无冲突变更</label>'}
+function startHelp(){return '<div class="notice"><b>自动发现本机 Runtime</b><p>将启动器与 Modu.html 放在同一目录，用 Python 3.11 或更高版本运行 modu_sync.py。打开的管理台可直接读取本机配置。</p></div>'+button("sync-launcher","下载本机启动器","download","outline")}
+async function browserPlans(quick=false){
+ if(db.active!=="personal"){change((s,d)=>{d.active="personal"},"");resetFilters();render()}
+ const plans=[],issues=[];
+ for(const r of space().runtimes){
+   const a=attachments.get(r.id),d=directories.get(r.id);if(!a&&!d)continue;
+   if(a){try{
+     const current=await (await a.handle.getFile()).text(),p=writePlan(r.id,a);
+     if(current!==a.rawText)throw Error("配置已在外部修改，请重新连接以核对。");
+     const n=p.added.length+p.changed.length+p.removed.length;if(n)plans.push({rt:r.id,kind:"mcp",item:a,plan:p,n,detail:[...p.added.map(x=>"新增 "+x),...p.changed.map(x=>"修改 "+x),...p.removed.map(x=>"移除 "+x)]});
+   }catch(e){issues.push({rt:r.id,text:e.message})}}
+   if(d){const items=directoryPlan(r.id);if(items.length)plans.push({rt:r.id,kind:"dir",item:d,plan:items,n:items.length,detail:items.map(i=>(i.enabled?"启用 ":"停用 ")+i.path)})}
+ }
+ lastSync={plans,issues,raw};
+ if(quick&&plans.length){await applyBrowser();return}
+ const known=space().runtimes.filter(r=>attachments.has(r.id)||directories.has(r.id));
+ modal("同步所有运行环境",startHelp()+'<h3>本次浏览器已连接 '+known.length+' 个环境</h3>'+
+ (known.length?'<p class="small">'+esc(known.map(r=>r.name).join("、"))+'</p>':"")+
+ (plans.length?'<ul class="sync-plans">'+plans.flatMap(p=>p.detail.map(t=>'<li>'+esc(rtName(p.rt)+" · "+t)+'</li>')).join("")+'</ul>':known.length?'<p class="hint">已连接的配置没有待应用变更。</p>':"")+syncIssues(issues)+(known.length?quickOption():"")+
+ '<div class="modal-actions">'+button("close","关闭","","ghost")+(plans.length?button("sync-apply","同步全部已连接环境","check","primary"):"")+'</div>');
+}
+async function applyBrowser(){
+ if(!lastSync||lastSync.raw!==raw)throw Error("工作区已变化，请重新同步。");
+ const issues=[...lastSync.issues],done=[];
+ for(const p of lastSync.plans)try{
+   if(p.kind==="mcp"){
+     const writer=await p.item.handle.createWritable();
+     try{if((await (await p.item.handle.getFile()).text())!==p.item.rawText)throw Error("文件已变化，请重新连接。");await writer.write(p.plan.text);await writer.close()}
+     catch(e){try{await writer.abort()}catch{}throw e}
+     p.item.rawText=p.plan.text;p.item.keys=p.plan.keys;done.push(...p.detail.map(t=>rtName(p.rt)+" · "+t));
+   }else{
+     if(await p.item.root.requestPermission({mode:"readwrite"})!=="granted")throw Error("未获得目录写入权限。");
+     for(const i of p.plan){await renameDefinition(i.record,i.enabled);i.record.enabled=i.enabled;done.push(rtName(p.rt)+" · "+i.path)}
+   }
+ }catch(e){issues.push({rt:p.rt,text:e.message})}
+ change(()=>{},"同步已连接环境，已应用 "+done.length+" 项变更");render();lastSync=null;
+ modal("同步结果",'<p class="hint">已应用 '+done.length+' 项变更。</p>'+syncIssues(issues)+'<div class="modal-actions">'+button("close","完成","","primary")+'</div>');
+}
+function sharedPreferences(){
+ try{return JSON.parse(localStorage.getItem("modu.distribution.v1")||"{}")||{}}catch{return {}}
+}
+async function runSync(apply=false,share,skills){
+ const quick=!apply&&share===undefined&&skills===undefined&&automaticSync();
+ const prefs=sharedPreferences();
+ share=share??(prefs.mcp===true);skills=skills??(prefs.skills===true);
+ if(nativeToken&&!apply)try{localStorage.setItem("modu.distribution.v1",JSON.stringify({mcp:share,skills}))}catch{}
+ if(syncBusy)return;syncBusy=true;
+ modal("同步所有运行环境",'<p class="hint" role="status">'+(apply?"正在应用已确认的变更…":"正在核对运行环境…")+'</p>');
+ try{if(nativeToken){if(apply)await applyNative();else await syncNative(share,skills,quick)}else if(apply)await applyBrowser();else await browserPlans(quick)}
+ catch(err){modal("同步未完成",'<p class="notice">'+esc(err.message)+'</p><div class="modal-actions">'+button("close","关闭","","ghost")+button("sync-all","重新核对","history","outline")+'</div>')}
+ finally{syncBusy=false}
+}

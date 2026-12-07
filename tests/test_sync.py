@@ -1,0 +1,97 @@
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from urllib.parse import urlsplit
+import modu_sync as m
+
+class SyncTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
+        self.home=Path(tmp.name);self.specs=m.locations(self.home,{})
+        for s in self.specs.values():s["root"].mkdir(parents=True)
+        self.manager=m.Manager(self.specs)
+        self.cfg("claude",'{"other":{"retain":9},"mcpServers":{"files":{"command":"node","args":["example"]},"private":{"command":"x","env":{"TOKEN":"local"}}}}')
+        self.cfg("codex",'# original\nmodel = "chosen"\n[projects."C:/example"]\ntrust_level = "trusted"\n')
+        self.cfg("gemini",'{"general":{"unchanged":true}}')
+        self.cfg("opencode",'{// keep jsonc comment\n"mcp":{"servers":{}}, "other":1,}')
+        skill=self.specs["claude"]["dirs"]["skills"]/"demo"
+        skill.mkdir(parents=True);(skill/"SKILL.md").write_text("# Demo",encoding="utf8")
+        (skill/"scripts").mkdir();(skill/"scripts"/"demo.txt").write_bytes(b"helper")
+    def cfg(self,rt,s):
+        self.specs[rt]["config"].write_text(s,encoding="utf8")
+    def row(self,rt,kind,key):
+        return next(i for i in self.manager.inspect()[rt]["rows"] if i["type"]==kind and i["key"]==key)
+    def edit(self,rt,kind,key,**over):
+        row=self.row(rt,kind,key)
+        return {**row,"rt":rt,**over}
+    def test_discovery_and_cross_runtime(self):
+        plan=self.manager.plan([],True,skills=True)
+        self.assertEqual(len(plan["runtimes"]),4);json.dumps(plan)
+        self.assertEqual({op["rt"] for op in plan["actions"] if op["key"]=="files"},{"gemini","codex","opencode"})
+        self.assertTrue(any(i["key"]=="private" for i in plan["issues"]))
+        result=self.manager.apply(plan["token"])
+        self.assertEqual(result["issues"],[])
+        self.assertEqual(len(result["done"]),len(plan["actions"]))
+        self.assertEqual(self.row("opencode","MCP","files")["config"]["command"],["node","example"])
+        self.assertIn("# original",self.specs["codex"]["config"].read_text())
+        self.assertIn("// keep jsonc comment",self.specs["opencode"]["config"].read_text())
+        self.assertEqual(m.load_config(self.specs["gemini"])["doc"]["general"],{"unchanged":True})
+        self.assertEqual((self.specs["codex"]["dirs"]["skills"]/"demo"/"scripts"/"demo.txt").read_bytes(),b"helper")
+        self.assertFalse((self.specs["gemini"]["dirs"]["skills"]/"demo").exists())
+        self.assertEqual(self.manager.plan([],True,skills=True)["actions"],[])
+    def test_conflicts_and_blocked_targets(self):
+        old=self.edit("claude","MCP","files",enabled=False)
+        self.cfg("claude",'{"mcpServers":{"files":{"command":"different"}}}')
+        p=self.manager.plan([old],False);self.assertFalse(p["actions"]);self.assertTrue(p["issues"])
+        p=self.manager.plan([],True,blocked=[["codex","files"]])
+        self.assertFalse(any(i["rt"]=="codex" for i in p["actions"]))
+    def test_disable_reenable_and_partial_failure(self):
+        p=self.manager.plan([self.edit("claude","MCP","files",enabled=False)],False);self.manager.apply(p["token"])
+        self.assertNotIn("files",m.load_config(self.specs["claude"])["servers"])
+        p=self.manager.plan([{"rt":"claude","key":"files","type":"MCP","rev":"absent","enabled":True,"config":{"command":"node"}}],False)
+        self.manager.apply(p["token"]);self.assertEqual(self.row("claude","MCP","files")["config"],{"command":"node"})
+        p=self.manager.plan([],True);self.cfg("gemini",'{"edited":"externally"}')
+        r=self.manager.apply(p["token"])
+        self.assertTrue(any(i["rt"]=="gemini" for i in r["issues"]));self.assertTrue(any(i["rt"]=="opencode" for i in r["done"]))
+        self.assertEqual(m.load_config(self.specs["gemini"])["doc"],{"edited":"externally"})
+        with self.assertRaises(ValueError):self.manager.apply(p["token"])
+    def test_native_formats_and_reversible_definition(self):
+        self.cfg("opencode",'{"mcp":{"v1":{"type":"local","command":["node"],"enabled":true}}}')
+        self.cfg("codex",'[mcp_servers."one.dot"]\ncommand = "python"\n[mcp_servers."one.dot".env]\nX = "keep"\n[mcp_servers.two]\ncommand="other"\n')
+        cmd=self.specs["claude"]["dirs"]["commands"]/"start.md";cmd.parent.mkdir();cmd.write_text("do something")
+        edits=[self.edit("opencode","MCP","v1",enabled=False),self.edit("codex","MCP","one.dot",enabled=False),self.edit("claude","Command","commands/start.md",enabled=False)]
+        p=self.manager.plan(edits,False);r=self.manager.apply(p["token"]);self.assertEqual(r["issues"],[])
+        self.assertFalse(self.row("opencode","MCP","v1")["enabled"])
+        self.assertEqual(self.row("codex","MCP","one.dot")["config"]["env"],{"X":"keep"})
+        self.assertEqual(self.row("codex","MCP","two")["config"]["command"],"other")
+        self.assertFalse(cmd.exists());self.assertTrue(cmd.with_name("start.md.modu-disabled").exists())
+        p=self.manager.plan([self.edit("claude","Command","commands/start.md",enabled=True)],False);self.manager.apply(p["token"]);self.assertTrue(cmd.exists())
+    def test_share_conflict_and_custom(self):
+        self.cfg("gemini",'{"mcpServers":{"files":{"command":"other"}}}')
+        p=self.manager.plan([],True);self.assertFalse(p["actions"]);self.assertTrue(p["issues"])
+        self.specs["custom"]={**self.specs["gemini"],"name":"Custom Runtime"}
+        self.assertIn("custom",self.manager.inspect())
+    def test_http_handlers(self):
+        (self.home/"Modu.html").write_text("<html>Modu</html>")
+        server,url=m.start_server(self.home,self.specs,0)
+        self.addCleanup(server.server_close)
+        loc=urlsplit(url)
+        class Connection:
+            def __init__(self,buf):self.buf=buf;self.reply=b""
+            def makefile(self,*args):return io.BytesIO(self.buf)
+            def sendall(self,data):self.reply+=data
+        def request(method,path,body=None):
+            payload=json.dumps(body or {}).encode()
+            headers=[method+" "+path+" HTTP/1.0","Host: "+loc.netloc,"Origin: http://"+loc.netloc,
+                     "X-Modu-Session: "+loc.fragment.split("=")[1],"Content-Type: application/json","Content-Length: "+str(len(payload))]
+            conn=Connection(("\r\n".join(headers)+"\r\n\r\n").encode()+payload)
+            server.RequestHandlerClass(conn,("127.0.0.1",0),server)
+            head,out=conn.reply.split(b"\r\n\r\n",1)
+            self.assertIn(b"200 OK",head);return out
+        self.assertEqual(request("GET","/"),b"<html>Modu</html>")
+        plan=json.loads(request("POST","/api/plan",{"share":True}))
+        self.assertTrue(json.loads(request("POST","/api/apply",{"token":plan["token"]}))["done"])
+
+if __name__=="__main__":unittest.main(verbosity=2)

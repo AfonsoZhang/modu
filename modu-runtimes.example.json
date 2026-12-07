@@ -1,0 +1,11 @@
+{
+  "runtimes": [
+    {
+      "id": "my-runtime",
+      "name": "My Runtime",
+      "root": "~/.my-runtime",
+      "config": "~/.my-runtime/settings.json",
+      "format": "json"
+    }
+  ]
+}

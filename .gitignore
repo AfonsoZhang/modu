@@ -1,0 +1,9 @@
+/dist/
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+/modu-runtimes.json
+.DS_Store
+Thumbs.db

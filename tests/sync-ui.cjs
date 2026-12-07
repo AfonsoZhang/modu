@@ -1,0 +1,32 @@
+const {readFileSync}=require("node:fs"),vm=require("node:vm"),{webcrypto}=require("node:crypto"),assert=require("node:assert/strict"),path=require("node:path");
+const frames=new Map(),data=new Map(),listeners={};
+function node(k){if(!frames.has(k))frames.set(k,{innerHTML:"",classList:{add(){},remove(){}},addEventListener(){},setAttribute(){},showModal(){this.open=true},close(){this.open=false}});return frames.get(k)}
+let report;const calls=[];
+const c=vm.createContext({structuredClone,crypto:webcrypto,console,setTimeout,clearTimeout,document:{body:node("body"),querySelector:node,addEventListener:(k,cb)=>listeners[k]=cb},localStorage:{getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v)},window:{addEventListener(){},scrollTo(){}},fetch:async(url,init)=>{calls.push([url,JSON.parse(init.body)]);return {ok:true,json:async()=>structuredClone(report)}}});
+const run=js=>vm.runInContext(js,c);
+const html=readFileSync(path.join(__dirname,"../dist/Modu.html"),"utf8");
+const script=html.match(/<script>\s*([\s\S]*?)<\/script>/)[1];run(script);
+(async()=>{
+assert.match(node("#main").innerHTML,/同步所有运行环境/);
+await run("runSync()");assert.match(node("#dialog").innerHTML,/下载本机启动器/);
+run('nativeToken="test"');
+const row={type:"MCP",name:"filesystem",key:"filesystem",enabled:true,config:{command:"node"},rev:"first"};
+const runtime={id:"claude",name:"Claude Code",status:"ready",issues:[],rows:[row],format:"json"};
+report={token:"first-token",actions:[],issues:[],runtimes:[runtime]};
+await run("runSync()");assert.equal(run("db.active"),"personal");assert.equal(run("space().entries.length"),1);assert.match(node("#dialog").innerHTML,/id="syncSkills"/);
+assert.equal(run("space().entries[0].bindings[0].native.rev"),"first");
+run('change(s=>{s.entries[0].bindings[0].enabled=false},"testing")');
+report={...report,actions:[{rt:"claude",type:"MCP",key:"filesystem",verb:"停用"}]};
+await run("runSync()");assert.equal(calls.at(-1)[1].edits[0].rev,"first");assert.equal(calls.at(-1)[1].blocked.length,1);assert.equal(run("space().entries[0].bindings[0].enabled"),false);assert.match(node("#dialog").innerHTML,/应用全部 1/);
+report={done:[{rt:"claude",type:"MCP",key:"filesystem"}],runtimes:[{...runtime,rows:[]}],issues:[]};
+await run("runSync(true)");assert.equal(calls.at(-1)[0],"/api/apply");assert.equal(run("space().entries[0].bindings[0].native.rev"),"absent");
+run('change(s=>{s.entries[0].bindings[0].enabled=true},"testing")');report={token:"second",actions:[],issues:[],runtimes:[{...runtime,rows:[]}]};await run("runSync(false,true,true)");
+assert.equal(calls.at(-1)[1].edits[0].rev,"absent");assert.equal(calls.at(-1)[1].skills,true);await run("runSync()");assert.equal(calls.at(-1)[1].share,true);
+report={...report,runtimes:[{...runtime,rows:[{...row,rev:"remote2",config:{command:"changed"}}]}],issues:[{rt:"claude",key:"filesystem",text:"本机与工作区同时发生变化"}]};await run("runSync()");assert.equal(run("space().entries[0].bindings[0].config.command"),"node");assert.match(node("#dialog").innerHTML,/采用本机版本/);await run("adoptNativeChanges()");assert.equal(run("space().entries[0].bindings[0].config.command"),"changed");
+assert.equal(run('unpack(localStorage.getItem(key)).spaces.personal.entries[0].bindings[0].native.rev'),"remote2");
+run('localStorage.setItem("modu.quick-sync.v1","yes");change(s=>{s.entries[0].bindings[0].enabled=false},"local")');
+const start=calls.length;
+c.fetch=async (url,init)=>{calls.push([url,JSON.parse(init.body)]);return {ok:true,json:async()=>url.endsWith("/plan")?{token:"fast",runtimes:[{...runtime,rows:[{...row,rev:"remote2",config:{command:"changed"}}]}],issues:[],actions:[{rt:"claude",key:"filesystem",type:"MCP",verb:"停用"}]}:{runtimes:[{...runtime,rows:[]}],done:[{rt:"claude",key:"filesystem",type:"MCP"}],issues:[]}}};
+await run("runSync()");assert.deepEqual(calls.slice(start).map(x=>x[0]),["/api/plan","/api/apply"]);assert.equal(run("space().entries[0].bindings[0].native.rev"),"absent");
+console.log("PASS one-click plan and apply; bundled app startup, launcher fallback, scan, native metadata persistence, scoped changes, apply, disabled tombstones, remembered sharing, conflicts and explicit adoption.");
+})().catch(e=>{console.error(e);process.exitCode=1});
