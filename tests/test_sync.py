@@ -103,6 +103,10 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(detection["scope"],"desktop")
         self.assertEqual({r["id"] for r in detection["runtimes"]},set(self.specs))
         self.assertNotIn("token",detection)
+        inventory=json.loads(request("POST","/api/detect",{"inventory":True}))
+        self.assertTrue(any(r["rows"] for r in inventory["inventory"]))
+        self.assertNotIn("token",inventory)
+        self.assertNotIn("actions",inventory)
         plan=json.loads(request("POST","/api/plan",{"share":True}))
         self.assertTrue(json.loads(request("POST","/api/apply",{"token":plan["token"]}))["done"])
 

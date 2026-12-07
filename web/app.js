@@ -61,11 +61,15 @@ function stats(){
 function visibleEntries(){return space().entries.filter(e=>e.bindings.some(b=>foundEnvironment(b.runtime)))}
 function bindingsFor(e,rt=runtime){return e.bindings.filter(b=>foundEnvironment(b.runtime)&&(!rt||b.runtime===rt))}
 function managedEnvironments(){return space().runtimes.filter(r=>foundEnvironment(r.id))}
-function stateOf(bs){return bs.every(b=>b.enabled)?"on":bs.some(b=>b.enabled)?"mixed":"off"}
+function stateOf(bs){
+ if(bs.some(b=>b.enabledKnown===false))return "unknown";
+ return bs.every(b=>b.enabled)?"on":bs.some(b=>b.enabled)?"mixed":"off";
+}
 const states={on:"已启用",mixed:"部分启用",off:"已停用"};
 function toggleHtml(e,bs,rt=""){
  if(["Plugin","Hook"].includes(e.type)&&bs.some(b=>b.native||b.path)){
-   return '<span class="small" title="在运行环境的官方插件管理器中调整">原生管理 · 只读</span>';
+   const label={on:"已启用",off:"已停用",mixed:"部分启用",unknown:"启用状态待确认"}[stateOf(bs)];
+   return '<span class="small" title="在运行环境的官方插件管理器中调整">'+label+' · 只读</span>';
  }
  const state=stateOf(bs),next=state==="on"?"停用":"启用";
  return '<button class="toggle-group '+state+'" data-act="toggle" data-id="'+esc(e.id)+'" data-rt="'+esc(rt)+'" aria-label="'+esc(next+" "+e.name+(rt?" · "+rtName(rt):"（已检测到的关联环境）"))+'" aria-pressed="'+({on:"true",off:"false",mixed:"mixed"}[state])+'"><span class="toggle"></span>'+states[state]+'</button>';

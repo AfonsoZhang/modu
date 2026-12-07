@@ -18,7 +18,7 @@ macOS 或 Linux 如使用 `python3`，将命令中的 `python` 换成 `python3`�
 
 每次从本机启动器打开管理台，首页都会自动检测支持的独立桌面 Agent。侧栏、环境列表和扩展筛选只列出找到应用或专属配置的环境，并显示对应的产品图标。「查看环境」可展开检测依据。仅找到配置时标注「仅发现桌面配置」。安装新应用后可点击「重新检测」。
 
-检测只读。只有点击同步才会读取扩展清单、预览变更或写回配置。直接双击 HTML 可导入或导出工作区备份。从本机启动器打开后才会显示检测到的环境及其扩展。升级后会进入原有个人工作区。
+启动和「重新检测」都会只读加载用户扩展。检测结果会直接显示在扩展库中，保留尚未同步的编辑。写回配置或分发扩展需要点击同步。直接双击 HTML 可导入或导出工作区备份。
 
 ## 第一次同步
 
@@ -42,7 +42,8 @@ macOS 或 Linux 如使用 `python3`，将命令中的 `python` 换成 `python3`�
 
 | 应用 | 同步内容 |
 | --- | --- |
-| Codex Desktop、OpenCode Desktop、WorkBuddy、Antigravity App | 用户 MCP 和 Skill |
+| Codex Desktop、WorkBuddy | 用户 MCP、Skill 和已注册的用户插件。插件启停由宿主管理。 |
+| OpenCode Desktop、Antigravity App | 用户 MCP、Skill 和受支持的扩展清单 |
 | DeepSeek Harness Desktop | 用户 Skill 和通过官方 MCP Manager 注册的 Modu 服务 |
 | Claude Desktop、Cline Desktop | 用户 MCP |
 | ZCode | 用户 Skill |

@@ -385,6 +385,65 @@ def mcp_row(key, value, fmt):
 def safe_file(path):
     return path.is_file() and not path.is_symlink() and not getattr(path,"is_junction",lambda:False)()
 
+def plugin_registry(path):
+    if not path.exists():
+        return {}
+    if path.stat().st_size > LIMIT:
+        raise ValueError("插件索引过大")
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict):
+        raise ValueError("插件索引格式无效")
+    return data
+
+def registered_plugins(rt, spec, config):
+    """Match user registrations with installed manifests; a cached version alone is insufficient."""
+    root = spec["root"] / "plugins"
+    cache = root / "cache"
+    if not cache.is_dir():
+        return []
+    if rt == "codex":
+        if config is None:
+            return []
+        choices = {key: item.get("enabled") for key, item in config["doc"].get("plugins", {}).items()
+                   if isinstance(item, dict) and not host_mcp(item)}
+    else:
+        installed = plugin_registry(root / "installed_plugins.json").get("plugins", {})
+        if not installed:
+            return []
+        defaults = plugin_registry(root / "configured-plugins.json")
+        if "builtInMarketPlugins" not in defaults:
+            raise ValueError("缺少 WorkBuddy 预置插件来源索引")
+        reserved = {f'{row["name"]}@{row["marketplaceName"]}'
+                    for field in ("builtInMarketPlugins", "builtInMarketPluginsMerge")
+                    for row in defaults.get(field, [])}
+        settings = plugin_registry(spec["root"] / "settings.json").get("enabledPlugins", {})
+        choices = {key: settings.get(key) for key in installed if key not in reserved}
+
+    rows = []
+    for key, enabled in choices.items():
+        if not re.fullmatch(r"[\w-][\w.-]*@[\w-][\w.-]*", key):
+            continue
+        name, market = key.split("@")
+        if market.casefold() in {"openai-primary-runtime", "openai-bundled", "workbuddy-builtin"}:
+            continue
+        package = cache / market / name
+        if rt == "codex":
+            manifests = package.glob("*/.codex-plugin/plugin.json")
+        else:
+            manifests = (Path(item["installPath"]) / ".codebuddy-plugin" / "plugin.json"
+                         for item in installed[key] if isinstance(item,dict) and item.get("scope")=="user" and not host_mcp(item)
+                         and isinstance(item.get("installPath"),str) and Path(item["installPath"]).is_absolute())
+        if not any(path.resolve().is_relative_to(cache.resolve() / market / name) and safe_file(path)
+                   for path in manifests):
+            continue
+        identity = "plugins/" + key
+        row = {"key":identity, "path":identity, "type":"Plugin", "name":name, "enabled":enabled is True,
+               "rev":digest(canonical([key,enabled]).encode())}
+        if not isinstance(enabled, bool):
+            row["enabledKnown"] = False
+        rows.append(row)
+    return rows
+
 HOST_PATH = re.compile(r"(?:^|/)(?:(?:[\w-]*skills/)?\.system|(?:plugins/cache|cache|plugins)/(?:openai-bundled|openai-primary-runtime)|(?:resources/)?plugins/workbuddy-builtin)(?:/|$)",re.I)
 
 def host_mcp(conf):
@@ -582,6 +641,11 @@ class Manager:
                     record["rows"].extend(rows)
                 except (ValueError,OSError,TypeError) as err:
                     record["issues"].append("MCP 配置："+str(err))
+            if rt in {"codex","workbuddy"}:
+                try:
+                    record["rows"].extend(registered_plugins(rt,s,record.get("cfg")))
+                except (OSError,ValueError,KeyError,TypeError,AttributeError) as err:
+                    record["issues"].append("插件索引："+str(err))
             try:
                 rows, files, excluded, reserved=definitions(s,builtins,indexed[rt])
                 record["rows"].extend(rows)
@@ -658,10 +722,10 @@ class Manager:
             if same:continue
             if (old["rev"] if old else MISSING)!=e.get("rev") or (kind!="MCP" and not old):
                 issues.append({"rt":rt,"key":key,"text":"本机与工作区同时发生变化"});continue
-            if kind!="MCP" and old and sum(1 for env in snap.values() if r["files"][key] in env.get("files",{}).values())>1:
-                issues.append({"rt":rt,"key":key,"text":"定义文件被多个环境共用，已跳过单环境改名"});continue
             if kind in READ_ONLY or (kind=="MCP" and "cfg" not in r):
                 issues.append({"rt":rt,"key":key,"text":"此配置仅支持读取"});continue
+            if kind!="MCP" and old and sum(1 for env in snap.values() if r["files"][key] in env.get("files",{}).values())>1:
+                issues.append({"rt":rt,"key":key,"text":"定义文件被多个环境共用，已跳过单环境改名"});continue
             if kind=="MCP" and not old and not e["enabled"]:continue
             add(rt,kind,key,e,old,"更新" if old and old["enabled"]==e["enabled"] else "启用" if e["enabled"] else "停用")
         if share:
@@ -876,7 +940,11 @@ def start_server(folder, specs, port=47635):
                 args=json.loads(self.rfile.read(n))
                 if args.get("scope")!="desktop":raise ValueError("请重新打开新版 Modu 桌面同步页面")
                 if self.path=="/api/detect":
-                    return self.api(200,{"scope":"desktop",**manager.detect()})
+                    detection=manager.detect()
+                    if args.get("inventory") is True:
+                        with manager.lock:
+                            detection["inventory"]=manager.public(manager.inspect())
+                    return self.api(200,{"scope":"desktop",**detection})
                 with manager.lock:
                     if self.path=="/api/plan":
                         value=manager.plan(args.get("edits",[]),args.get("share") is True,args.get("blocked",[]),args.get("skills") is True)

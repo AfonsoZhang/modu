@@ -42,7 +42,7 @@ const storageKey="modu.workspace.desktop.v1";
 bootData.set(storageKey,JSON.stringify({schema:1,active:"demo",spaces:{demo:{entries:["obsolete"]},personal:oldPersonal}}));
 const boot=vm.createContext({...c,document:c.document,location:{protocol:"http:",hostname:"127.0.0.1",hash:"#modu=test",pathname:"/"},URLSearchParams,
   history:{replaceState(){}},sessionStorage:{getItem(){},setItem(){}},localStorage:{getItem:k=>bootData.get(k)??null,setItem:(k,v)=>bootData.set(k,v)},
-  fetch:async url=>{bootCalls.push(url);return {ok:true,json:async()=>({scope:"desktop",warnings:[],runtimes:[
+  fetch:async (url,init)=>{bootCalls.push(url);assert.equal(JSON.parse(init.body).inventory,true);return {ok:true,json:async()=>({scope:"desktop",warnings:[],inventory:[runtime],runtimes:[
     {id:"workbuddy",platform:"desktop",name:"WorkBuddy",status:"installed",application:"work.exe",profile:null},
     {id:"cline-desktop",platform:"desktop",name:"Cline Desktop",status:"absent",application:null,profile:null}
   ]})}}});
@@ -51,6 +51,9 @@ await new Promise(resolve=>setImmediate(resolve));
 assert.deepEqual(bootCalls,["/api/detect"]);
 assert.deepEqual(Object.keys(JSON.parse(bootData.get(storageKey)).spaces),["personal"]);
 assert.equal(JSON.parse(bootData.get(storageKey)).spaces.personal.entries[0].id,"keep");
+assert.equal(JSON.parse(bootData.get(storageKey)).spaces.personal.entries.length,1);
+assert.match(node("#results").innerHTML,/filesystem/);
+assert.equal(vm.runInContext('space().entries.filter(e=>e.name==="filesystem").length',boot),1);
 assert.match(vm.runInContext('environmentStrip()',boot), /<strong>发现 1 个桌面应用<\/strong>/);
 assert.ok(!node("#side").innerHTML.includes("Cline Desktop"));
 const inBoot=js=>vm.runInContext(js,boot);
@@ -77,7 +80,10 @@ assert.match(inBoot('environmentStrip()'), /发现 0 个桌面应用 · 1 个仅
 inBoot('runtime="workbuddy";detectedEnvironments=new Map();updateDetectionView()');
 assert.equal(inBoot('runtime'),"");assert.match(inBoot('runtimesPage()'),/未检测到桌面 Agent/);
 assert.doesNotMatch(node("#results").innerHTML,/Personal/);assert.equal(inBoot('entry("keep").bindings.length'),2);
+inBoot('change(s=>{s.entries.find(e=>e.name==="filesystem").bindings[0].enabled=false},"pending edit")');
 await vm.runInContext('detectEnvironments()',boot);
+assert.equal(inBoot('space().entries.find(e=>e.name==="filesystem").bindings[0].enabled'),false);
+assert.equal(inBoot('space().entries.filter(e=>e.name==="filesystem").length'),1);
 assert.deepEqual(bootCalls,["/api/detect","/api/detect"]);
 console.log("PASS one-click plan and apply; bundled app startup, launcher fallback, scan, native metadata persistence, scoped changes, apply, disabled tombstones, remembered sharing, conflicts and explicit adoption.");
 })().catch(e=>{console.error(e);process.exitCode=1});

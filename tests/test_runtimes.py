@@ -66,6 +66,28 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(before-{installed},set(self.home.rglob("*")))
         self.assertEqual(self.manager.inspect()["cline-desktop"]["status"],"absent")
 
+    def test_registered_user_plugins_and_host_defaults(self):
+        self.install("codex","workbuddy")
+        codex=self.specs["codex"];work=self.specs["workbuddy"]["root"];root=work/"plugins"
+        self.write(codex["config"],'[plugins."notes@team"]\nenabled = false\n[plugins."seed@openai-bundled"]\nenabled = true')
+        for name,market in [("notes","team"),("seed","openai-bundled"),("uninstalled","team")]:
+            self.write(codex["root"]/"plugins"/"cache"/market/name/"1"/".codex-plugin"/"plugin.json","{}")
+        installed={}
+        for name,market in [("notes","team"),("unknown","team"),("preset","team"),("seed","workbuddy-builtin")]:
+            path=root/"cache"/market/name/"1"
+            self.write(path/".codebuddy-plugin"/"plugin.json","{}")
+            installed[name+"@"+market]=[{"installPath":str(path),"scope":"user"}]
+        self.write(root/"installed_plugins.json",json.dumps({"plugins":installed}))
+        self.write(root/"configured-plugins.json",json.dumps({"builtInMarketPlugins":[{"name":"preset","marketplaceName":"team"}]}))
+        self.write(work/"settings.json",json.dumps({"enabledPlugins":{"notes@team":True}}))
+        inventory=self.manager.inspect()
+        self.assertEqual([(r["name"],r["enabled"]) for r in inventory["codex"]["rows"]],[("notes",False)])
+        rows={r["name"]:r for r in inventory["workbuddy"]["rows"]}
+        self.assertEqual(set(rows),{"notes","unknown"});self.assertTrue(rows["notes"]["enabled"])
+        self.assertIs(rows["unknown"]["enabledKnown"],False)
+        request={**rows["notes"],"rt":"workbuddy","enabled":False}
+        self.assertFalse(self.manager.plan([request],False)["actions"])
+
     def test_permission_errors_are_inconclusive(self):
         blocked=self.home/"restricted"
         with patch.object(Path,"stat",side_effect=PermissionError):

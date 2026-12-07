@@ -44,7 +44,7 @@ function environmentStrip(){
  const found=rows.filter(r=>r.status==="installed").length, profiles=rows.filter(r=>r.status==="profile").length;
  const profileSummary=profiles>0?' · '+profiles+' 个仅有桌面配置':'';
  const summary=detectedEnvironments?'发现 '+found+' 个桌面应用'+profileSummary:'等待本机检测';
- const title=detectionBusy?"正在检测本机环境…":detectionError?"本机检测未完成":nativeToken?summary:"离线页面";
+ const title=detectionBusy?"正在检测桌面应用和扩展…":detectionError?"本机检测未完成":nativeToken?summary:"离线页面";
  const note=[detectionError, ...(detectionWarnings||[]), detectionTime&&"上次检测 "+detectionTime].filter(Boolean).join(" · ");
  const action=detectionBusy?'<button class="outline" disabled>检测中</button>':button("detect",nativeToken?"重新检测":"如何检测","search");
  return '<section class="environment-strip" id="environmentStrip" aria-label="本机环境"><div role="status"><strong>'+esc(title)+'</strong>'+
@@ -58,12 +58,22 @@ function updateDetectionView(){
 async function detectEnvironments(){
  if(!nativeToken){modal("检测本机环境",startHelp());return}
  if(detectionBusy)return;
+ if(syncBusy){toast("同步完成后可重新检测。");return}
  detectionBusy=true;detectionError="";updateDetectionView();
  try{
-   const result=await nativeRequest("detect",{});
+   const result=await nativeRequest("detect",{inventory:true});
    if(!result.runtimes.every(r=>Object.hasOwn(environmentLabels,r.status)))throw Error("启动器返回了未知的检测状态，请更新后重试。");
    detectedEnvironments=new Map(result.runtimes.map(r=>[r.id,r]));
    detectionWarnings=Array.isArray(result.warnings)?result.warnings:[];
+   if(Array.isArray(result.inventory)){
+     const reports=result.inventory.filter(r=>foundEnvironment(r.id));
+     const workspace=structuredClone(space());
+     settleNative(workspace,reports);
+     db.spaces.personal=workspace;
+     for(const report of reports)for(const issue of report.issues)detectionWarnings.push(report.name+" · "+issue);
+   }else{
+     detectionWarnings.push("当前启动器只返回了应用列表。请关闭它并从新版运行包重新打开，以自动读取扩展。");
+   }
    detectionTime=new Date().toLocaleTimeString("zh-CN",{hour12:false});
  }catch(err){detectedEnvironments=null;detectionTime="";detectionWarnings=[];detectionError=err.message}
  finally{detectionBusy=false;updateDetectionView()}
@@ -114,7 +124,9 @@ function settleNative(s,reports,done=[],adopt=false){
        if(!e){const [glyph,color]=artFor(row.type);e={id:uid(),name:row.name,type:row.type,description:"",glyph,color,version:"",created:Date.now(),bindings:[]};s.entries.push(e)}
      }
      if(!b){b={runtime:rt};e.bindings.push(b)}
-     Object.assign(b,candidate);b.native={key:row.key,rev:row.rev,base:nativeValue(b),format:report.format||""};
+     Object.assign(b,candidate);
+     if(row.enabledKnown===false)b.enabledKnown=false;else delete b.enabledKnown;
+     b.native={key:row.key,rev:row.rev,base:nativeValue(b),format:report.format||""};
    }
    // A failed read cannot establish deletion. Retain the last known inventory.
    if(report.issues.length)continue;
@@ -243,6 +255,7 @@ function sharedPreferences(){
  try{return JSON.parse(localStorage.getItem("modu.distribution.v1")||"{}")||{}}catch{return {}}
 }
 async function runSync(apply=false,share,skills){
+ if(detectionBusy){toast("正在读取扩展，检测完成后可同步。");return}
  const quick=!apply&&share===undefined&&skills===undefined&&automaticSync();
  const prefs=sharedPreferences();
  share=share??(prefs.mcp===true);skills=skills??(prefs.skills===true);

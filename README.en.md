@@ -20,7 +20,7 @@ Opening Modu through the local launcher starts a read-only scan. Open the enviro
 
 ## Sync
 
-Select **同步所有运行环境** to discover the configured runtimes and import their user-level inventories into your personal workspace. Each extension can have a different state in each runtime. Preview the proposed changes before applying them. Enable the one-click option to apply conflict-free changes on the next sync.
+Startup and refresh load user extensions into the catalog in memory, preserving pending edits. Select **同步所有运行环境** to reconcile or distribute changes. Each extension can have a different state in each runtime. Preview the proposed changes before applying them. Enable the one-click option to apply conflict-free changes on the next sync.
 
 MCP distribution supports compatible stdio commands and arguments. Skill distribution copies the definition, scripts and resources into missing destinations. The sync report identifies incompatible definitions and conflicts. Plugin and Hook manifests are inventory-only.
 
@@ -28,7 +28,8 @@ To register another compatible runtime, copy `modu-runtimes.example.json` to `mo
 
 | Desktop application | Managed user extensions |
 | --- | --- |
-| Codex Desktop, OpenCode Desktop, WorkBuddy, Antigravity App | MCP and Skills |
+| Codex Desktop, WorkBuddy | MCP, Skills and registered user plugins. Plugin state is managed in the host app. |
+| OpenCode Desktop, Antigravity App | MCP, Skills and supported extension manifests |
 | DeepSeek Harness Desktop | Skills and MCP services registered through the official MCP Manager |
 | Claude Desktop, Cline Desktop | MCP |
 | ZCode | Skills |

@@ -62,6 +62,7 @@ function cleanSpace(input){
    const bindings=e.bindings.filter(b=>!excludedIds.has(b?.runtime)&&!legacyMixed.has(b?.runtime)&&!hostItem(e)&&!hostItem(b)).map(b=>{
      if(!b||!ids.has(b.runtime)||used.has(b.runtime)||typeof b.enabled!=="boolean")throw Error("扩展关联了无效的运行环境。");
      used.add(b.runtime);const binding={runtime:b.runtime,enabled:b.enabled};
+     if(e.type==="Plugin"&&b.enabledKnown===false&&b.native)binding.enabledKnown=false;
      if(b.key!==undefined||b.config!==undefined){
        if(e.type!=="MCP"||typeof b.key!=="string"||!b.key.trim()||!isObject(b.config))throw Error("MCP 配置格式无效。");
        binding.key=b.key;binding.config=b.config;
