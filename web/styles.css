@@ -13,3 +13,5 @@ dialog{position:fixed;margin:auto;color:var(--ink);padding:0;border:1px solid #d
 .environment-strip small,.env-state small{display:block;color:var(--muted);font-size:13px}
 .env-state{margin:8px 0;font-size:14px}.env-state strong{color:var(--muted)}.env-state .env-found{color:#276443}
 .env-state details{margin-top:4px;color:var(--muted);font-size:12px}.env-state summary{cursor:pointer}.env-state code{display:block;overflow-wrap:anywhere}
+
+.rt-ico.brand-icon img{display:block;width:100%;height:100%;object-fit:contain}.runtime-card .brand-icon{width:24px;height:24px}

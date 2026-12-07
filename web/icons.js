@@ -1,4 +1,14 @@
 "use strict";
+const runtimeLogos = {
+  "antigravity": "./runtime-icons/antigravity.png",
+  "claude-desktop": "./runtime-icons/claude-desktop.png",
+  "cline-desktop": "./runtime-icons/cline-desktop.svg",
+  "codex": "./runtime-icons/codex.png",
+  "deepseek": "./runtime-icons/deepseek.png",
+  "opencode": "./runtime-icons/opencode.svg",
+  "workbuddy": "./runtime-icons/workbuddy.png",
+  "zcode": "./runtime-icons/zcode.png",
+};
 const glyphs = {
  sync:'<path d="M20 7a8.5 8.5 0 0 0-14.5-1L3 9m0-5v5h5M4 17a8.5 8.5 0 0 0 14.5 1L21 15m0 5v-5h-5"/>',
  grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',

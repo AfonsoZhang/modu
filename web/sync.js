@@ -25,9 +25,8 @@ function foundEnvironment(id){
  return status==="installed"||status==="profile";
 }
 function listedEnvironments(){
- const list=[...space().runtimes];
- for(const row of detectedEnvironments?.values()||[])if(!list.some(r=>r.id===row.id))list.push(row);
- return list.sort((a,b)=>Number(foundEnvironment(b.id))-Number(foundEnvironment(a.id)));
+ return [...(detectedEnvironments?.values()||[])].filter(row=>foundEnvironment(row.id))
+   .map(row=>space().runtimes.find(r=>r.id===row.id)||row);
 }
 function environmentStatus(id){
  const row=detectedEnvironments?.get(id);
@@ -52,12 +51,8 @@ function environmentStrip(){
  (page!=="runtimes"?button("nav","查看环境","","ghost","runtimes"):"")+action+'</div></section>';
 }
 function updateDetectionView(){
- if(page==="runtimes")$("#main").innerHTML=(storageWarning?'<p class="notice">'+esc(storageWarning)+'</p>':"")+runtimesPage();
- if(page==="catalog"){
-   $("#environmentStrip").outerHTML=environmentStrip();
-   $("#workspaceStats").outerHTML=stats();
- }
- renderNav();
+ if(runtime&&!foundEnvironment(runtime))runtime="";
+ render();
 }
 async function detectEnvironments(){
  if(!nativeToken){modal("检测本机环境",startHelp());return}
@@ -69,7 +64,7 @@ async function detectEnvironments(){
    detectedEnvironments=new Map(result.runtimes.map(r=>[r.id,r]));
    detectionWarnings=Array.isArray(result.warnings)?result.warnings:[];
    detectionTime=new Date().toLocaleTimeString("zh-CN",{hour12:false});
- }catch(err){detectionError=err.message}
+ }catch(err){detectedEnvironments=null;detectionTime="";detectionWarnings=[];detectionError=err.message}
  finally{detectionBusy=false;updateDetectionView()}
 }
 function editsForNative(s){
@@ -136,12 +131,12 @@ function settleNative(s,reports,done=[],adopt=false){
  s.entries=s.entries.filter(e=>e.bindings.length);
 }
 function syncList(reports,actions,issues,complete){
- const s=db.spaces.personal;
- const all=[...reports,...s.runtimes.filter(rt=>!reports.some(r=>r.id===rt.id)).map(rt=>({id:rt.id,name:rt.name,status:"unmapped",rows:[],issues:[]}))];
+ const all=reports.filter(r=>r.status==="ready"||foundEnvironment(r.id));
+ if(!all.length)return '<p class="hint">未检测到可列出的桌面环境。</p>';
  return '<div class="sync-list">'+all.map(r=>{
  const count=actions.filter(a=>a.rt===r.id).length,errors=issues.filter(i=>i.rt===r.id).length+r.issues.length;
  const info=r.status==="absent"?"未发现用户配置":r.status==="unmapped"?"未设置本机配置路径":r.rows.length+" 个扩展"+(count?" · "+count+(complete?" 项已应用":" 项待应用"):"");
- return '<div class="sync-row"><span class="inline">'+rtIcon(s.runtimes.find(x=>x.id===r.id)||{})+esc(r.name)+'</span><span class="small">'+esc(info)+(errors?" · "+errors+" 项需核对":"")+'</span></div>'}).join("")+'</div>';
+ return '<div class="sync-row"><span class="inline">'+rtIcon(r)+esc(r.name)+'</span><span class="small">'+esc(info)+(errors?" · "+errors+" 项需核对":"")+'</span></div>'}).join("")+'</div>';
 }
 function syncIssues(issues){
  if(!issues.length)return "";

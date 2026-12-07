@@ -14,7 +14,8 @@ assert.equal(run('unpack('+JSON.stringify(oldStore)+').spaces.personal.entries[0
 assert.equal(run('unpack('+JSON.stringify(oldStore)+').active'),"personal");
 const migrated=run('cleanSpace({runtimes:DEFAULT_RUNTIMES.slice(0,4),entries:[]}).runtimes.map(r=>r.id)');
 assert.equal(migrated.length,run("DEFAULT_RUNTIMES.length"));assert.ok(migrated.includes("deepseek"));assert.ok(!migrated.includes("codebuddy"));
-assert.ok(run('runtimesPage()').includes("官方桌面插件"));assert.ok(run('runtimesPage()').includes('Cline Desktop'));
+assert.ok(!run('runtimesPage()').includes('Cline Desktop'));
+run('detectedEnvironments=new Map(["workbuddy","codex","antigravity"].map(id=>[id,{id,status:"installed"}]));render()');
 const legacy=run('cleanSpace({runtimes:[{id:"cline",name:"Cline"},{id:"codex",name:"Codex CLI"},{id:"workbuddy",name:"WorkBuddy"}],entries:[{id:"one",name:"mixed",type:"Skill",bindings:["cline","codex","workbuddy"].map(runtime=>({runtime,enabled:true}))}]})');
 assert.deepEqual(Array.from(legacy.entries[0].bindings,b=>b.runtime),["workbuddy"]);
 assert.equal(run('desktopRuntime({id:"editor",name:"Editor",platform:"desktop",kind:"ide"})'),false);

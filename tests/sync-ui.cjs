@@ -53,7 +53,29 @@ assert.deepEqual(Object.keys(JSON.parse(bootData.get(storageKey)).spaces),["pers
 assert.equal(JSON.parse(bootData.get(storageKey)).spaces.personal.entries[0].id,"keep");
 assert.ok(vm.runInContext('environmentStrip().includes("发现 1 个桌面应用")',boot));
 assert.ok(!node("#side").innerHTML.includes("Cline Desktop"));
-assert.ok(vm.runInContext('runtimesPage().includes("未检测到")',boot));
+const inBoot=js=>vm.runInContext(js,boot);
+for(const html of [inBoot('runtimesPage()'),node("#side").innerHTML,inBoot('listSkeleton()')]){
+ assert.match(html,/WorkBuddy/);assert.doesNotMatch(html,/Cline Desktop|OpenCode Desktop/);
+}
+assert.match(inBoot('rtIcon({id:"workbuddy"})'),/data:image\/png;base64,/);
+for(const id of inBoot('DEFAULT_RUNTIMES.map(r=>r.id)')){
+ const markup=inBoot('rtIcon({id:'+JSON.stringify(id)+'})');
+ assert.match(markup,/<img alt="" src="data:image\/(?:svg\+xml|png);base64,/);
+}
+assert.match(inBoot('rtIcon({id:"custom"})'),/<svg/);
+assert.doesNotMatch(inBoot('syncList([{id:"cline-desktop",name:"Cline Desktop",status:"absent",issues:[],rows:[]}],[],[],false)'),/Cline Desktop/);
+inBoot('change(s=>s.entries[0].bindings.push({runtime:"cline-desktop",enabled:true}));render();details("keep")');
+assert.doesNotMatch(node("#results").innerHTML+node("#dialog").innerHTML,/Cline Desktop/);
+await inBoot('action({dataset:{act:"toggle",id:"keep"}})');
+assert.equal(inBoot('entry("keep").bindings.find(b=>b.runtime==="cline-desktop").enabled'),true);
+for(const cmd of ['editModal(entry("keep"))','importModal()','exportModal()']){
+ inBoot(cmd);assert.match(node("#dialog").innerHTML,/WorkBuddy/);assert.doesNotMatch(node("#dialog").innerHTML,/Cline Desktop/);
+}
+inBoot('detectedEnvironments=new Map([["workbuddy",{id:"workbuddy",status:"profile"}],["cline-desktop",{id:"cline-desktop",status:"unknown"}]]);render()');
+assert.equal(inBoot('listedEnvironments().length'),1);
+inBoot('runtime="workbuddy";detectedEnvironments=new Map();updateDetectionView()');
+assert.equal(inBoot('runtime'),"");assert.match(inBoot('runtimesPage()'),/未检测到桌面 Agent/);
+assert.doesNotMatch(node("#results").innerHTML,/Personal/);assert.equal(inBoot('entry("keep").bindings.length'),2);
 await vm.runInContext('detectEnvironments()',boot);
 assert.deepEqual(bootCalls,["/api/detect","/api/detect"]);
 console.log("PASS one-click plan and apply; bundled app startup, launcher fallback, scan, native metadata persistence, scoped changes, apply, disabled tombstones, remembered sharing, conflicts and explicit adoption.");

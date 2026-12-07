@@ -16,7 +16,7 @@ On Windows you can also double-click `Start-Modu.cmd`. Keep the terminal open wh
 
 ## Automatic desktop detection
 
-Opening Modu through the local launcher starts a read-only scan. Open the environment view to see matched app locations, desktop registrations and profile paths. A profile on its own is labeled separately because it may outlive an installation. Refresh the scan after installing another app. The offline HTML page needs the launcher for detection. Existing personal workspace data is preserved on upgrade.
+Opening Modu through the local launcher starts a read-only scan. Open the environment view to see matched app locations, desktop registrations and profile paths. A profile on its own is labeled separately because it may outlive an installation. The sidebar, environment cards, and extension selectors show only detected apps or desktop profiles, with their product icons. Refresh after installing another app. The standalone HTML can import or export a workspace backup. Open it through the launcher to see detected hosts and their extensions. Existing personal workspace data is preserved on upgrade.
 
 ## Sync
 
@@ -51,3 +51,5 @@ node tests/sync-ui.cjs
 ```
 
 The build produces a self-contained `dist/Modu.html` and a ready-to-run `dist/Modu-Sync.zip`. Node.js 22 runs the frontend checks. The offline page and the local service have separate browser storage. Use a workspace export and import to migrate between them. Workspace backups can contain credentials from MCP configuration.
+
+Product icons come from the desktop app packages, [Cline’s official icon](https://github.com/cline/cline/blob/main/docs/assets/cline-icon-dark.svg), and the [OpenCode brand kit](https://opencode.ai/brand). Product marks belong to their respective owners.
