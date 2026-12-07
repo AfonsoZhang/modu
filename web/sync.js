@@ -37,16 +37,21 @@ function settleNative(s,reports,done=[],adopt=false){
    if(report.status==="absent")continue;
    if(!s.runtimes.some(r=>r.id===report.id))s.runtimes.push({id:report.id,name:report.name,glyph:"terminal",color:"slate"});
    const seen=new Set();
+   const excluded=new Set(report.excluded||[]);
+   for(const e of s.entries)e.bindings=e.bindings.filter(b=>b.runtime!==report.id||!(hostItem(b)||excluded.has(b.native?.key)||excluded.has(b.path)));
    for(const row of report.rows){
+     if(hostItem(row))continue;
      const rt=report.id,code=syncKey(rt,row.type,row.key);seen.add(code);
      let e=s.entries.find(x=>x.type===row.type&&x.bindings.some(b=>b.runtime===rt&&(b.native?.key===row.key||(row.type==="MCP"?b.key===row.key:b.path===row.path))));
      let b=e?.bindings.find(i=>i.runtime===rt);
      const candidate={enabled:row.enabled,...(row.type==="MCP"?{key:row.key,config:row.config}:{path:row.path})};
      let differing=b&&nativeValue(b)!==nativeValue(candidate);
-     if(b&&!b.native&&row.type==="MCP"&&b.enabled===row.enabled&&b.config&&["open1","open2","toml"].includes(report.format)){
+     if(b&&!b.native&&row.type==="MCP"&&b.enabled===row.enabled&&b.config&&["open1","open2","toml","dsh","copilot"].includes(report.format)){
        const c=b.config;
        if(Object.keys(c).every(k=>["type","command","args"].includes(k))&&typeof c.command==="string"&&(!c.type||c.type==="stdio")){
-         const converted=report.format.startsWith("open")?{type:"local",command:[c.command,...(c.args||[])]}:{command:c.command,args:c.args||[]};
+         const base={command:c.command,args:c.args||[]};
+         const converted=report.format.startsWith("open")?{type:"local",command:[c.command,...base.args]}:
+           report.format==="dsh"?{transport:"stdio",...base}:report.format==="copilot"?{type:"local",tools:["*"],...base}:base;
          if(nativeValue({...b,config:converted})===nativeValue(candidate))differing=false;
        }
      }
@@ -91,13 +96,18 @@ function nativePanel(result,applied=false,done=[]){
  const list=applied?done:actions,total=runtimes.reduce((n,r)=>n+r.rows.length,0),found=runtimes.filter(r=>r.status==="ready").length;
  const changed=list.length?'<details class="sync-details" open><summary>'+(applied?"已应用":"待应用")+' · '+list.length+' 项</summary><ul>'+list.map(a=>'<li>'+esc(rtName(a.rt)+" · "+(a.verb||a.type)+" · "+a.key)+'</li>').join("")+'</ul></details>':"";
  modal("同步所有运行环境",'<p class="hint">已读取 '+found+' 个本机运行环境，共 '+total+' 条扩展记录。清单已更新到个人工作区。</p>'+
- syncList(runtimes,list,issues,applied)+changed+syncIssues(allIssues)+
+ syncList(runtimes,list,issues,applied)+changed+syncIssues(allIssues)+deepseekHint(runtimes,list)+
  '<label class="sync-share"><input type="checkbox" id="syncShare" '+((lastSync?.share??sharedPreferences().mcp)?"checked":"")+'> 向缺少该服务的环境分发兼容 MCP</label><p class="small">仅分发运行命令与参数一致的标准输入输出服务。已停用、含环境变量或专属配置的服务保留各自设置。</p>'+
  '<label class="sync-share"><input type="checkbox" id="syncSkills" '+((lastSync?.skills??sharedPreferences().skills)?"checked":"")+'> 向缺少该技能的环境分发完整 Skill 包</label><p class="small">包含 SKILL.md、脚本与资源。同名包不同、目标已存在或含本机环境文件时跳过。</p>'+
  quickOption()+
  ((lastSync?.issues||[]).some(i=>i.text==="本机与工作区同时发生变化")?button("sync-adopt","采用本机版本解决冲突","","ghost"):"")+
  '<div class="modal-actions">'+button("close","关闭","","ghost")+
  (applied?button("sync-all","再次同步","history","outline"):actions.length?button("sync-apply","应用全部 "+actions.length+" 项变更","check","primary"):"")+'</div>');
+}
+function deepseekHint(reports,actions){
+ const d=reports.find(r=>r.id==="deepseek"&&r.status==="ready"&&r.file);
+ if(!d||!(d.rows.some(r=>r.type==="MCP")||actions.some(a=>a.rt==="deepseek"&&a.type==="MCP")))return "";
+ return '<p class="hint">DeepSeek Harness 使用独立的 Modu 补丁。可用启用了官方 MCP Manager 的 web profile 加载：<br><code>dsh --profile web --patch &quot;'+esc(d.file)+'&quot;</code></p>';
 }
 async function syncNative(share=false,skills=false,quick=false){
  const desired=editsForNative(db.spaces.personal);

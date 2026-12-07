@@ -9,7 +9,9 @@ import modu_sync as m
 class SyncTests(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
-        self.home=Path(tmp.name);self.specs=m.locations(self.home,{})
+        self.home=Path(tmp.name)
+        locations=m.locations(self.home,{})
+        self.specs={key:locations[key] for key in ("claude","codex","gemini","opencode")}
         for s in self.specs.values():s["root"].mkdir(parents=True)
         self.manager=m.Manager(self.specs)
         self.cfg("claude",'{"other":{"retain":9},"mcpServers":{"files":{"command":"node","args":["example"]},"private":{"command":"x","env":{"TOKEN":"local"}}}}')

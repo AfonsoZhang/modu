@@ -5,7 +5,12 @@ const ctx={console,assert,JSON,structuredClone,crypto:webcrypto,setTimeout,clear
 for(const file of ["icons.js","model.js","directories.js","sync.js","app.js"])vm.runInContext(fs.readFileSync(path.join(dist,file),"utf8"),ctx,{filename:file});
 const run=s=>vm.runInContext(s,ctx);
 (async()=>{
+assert.equal(run("db.active"),"personal");assert.equal(run("space().entries.length"),0);
+await run('action({dataset:{act:"switch",id:"demo"}})');
 assert.ok(el("#results").innerHTML.includes("Filesystem"));assert.equal(run("space().entries.length"),12);
+const migrated=run('cleanSpace({runtimes:DEFAULT_RUNTIMES.slice(0,4),entries:[]}).runtimes.map(r=>r.id)');
+assert.equal(migrated.length,19);assert.ok(migrated.includes("deepseek"));assert.ok(!migrated.includes("codebuddy"));
+assert.ok(run('runtimesPage()').includes("官方插件补丁"));assert.ok(run('runtimesPage()').includes('saoudrizwan.claude-dev'));
 await run('action({dataset:{act:"toggle",id:"sample-0",rt:"claude"}})');assert.equal(run('stateOf(entry("sample-0").bindings)'),"mixed");assert.equal(run('entry("sample-0").bindings.find(b=>b.runtime==="codex").enabled'),true);
 run('query="github";results()');assert.ok(el("#results").innerHTML.includes("GitHub"));assert.ok(!el("#results").innerHTML.includes("Filesystem"));
 await run('action({dataset:{act:"view",id:"list"}})');assert.ok(el("#results").innerHTML.includes("<table>"));
@@ -16,6 +21,10 @@ const backup=run("JSON.stringify(cleanSpace(space()))");assert.equal(run("JSON.s
 assert.throws(()=>run('cleanSpace({runtimes:[],entries:[{id:"x",name:"test",type:"Skill",bindings:[{runtime:"missing",enabled:true}]}]})'));
 await run('scan([{webkitRelativePath:"skills/notes/SKILL.md",size:30,text:async()=>"---\\nname: Test Notes\\ndescription: tracks notes\\n---\\nbody"}],"codex")');assert.equal(run('space().entries[0].name'),"Test Notes");
 assert.equal(run('directoryItem("folder/node_modules/notes/SKILL.md")'),null);
+for(const p of ["skills/.system/notes/SKILL.md","plugins/cache/openai-bundled/pkg/1/skills/notes/SKILL.md","resources/plugins/workbuddy-builtin/skills/notes/SKILL.md"])
+ assert.equal(run("directoryItem("+JSON.stringify(p)+")"),null);
+assert.ok(run('directoryItem("plugins/cache/my-market/notes/1/skills/notes/SKILL.md")'));
+assert.equal(run('cleanSpace({runtimes:DEFAULT_RUNTIMES,entries:[{id:"one",name:"notes",type:"Skill",bindings:[{runtime:"codex",enabled:true,path:"skills/.system/notes/SKILL.md"},{runtime:"claude",enabled:true,path:"skills/notes/SKILL.md"}]}]}).entries[0].bindings.length'),1);
 assert.deepEqual([...run('artFor("constructor")')],["box","lilac"]);
 run('change(s=>mergeDetected(s,"gemini",{name:"Test Notes",type:"Skill",path:"other/notes/SKILL.md"}),"test")');assert.equal(run('space().entries[0].bindings.length'),2);
 run('space().entries[0].bindings[0].enabled=false;directories.set("codex",{root:{name:"skills"},records:new Map([["skills/notes/SKILL.md",{enabled:true}]])})');assert.equal(run('directoryPlan("codex").length'),1);

@@ -4,8 +4,37 @@ const DEFAULT_RUNTIMES = [
  {id:"claude",name:"Claude Code",glyph:"claude",color:"orange"},
  {id:"codex",name:"Codex CLI",glyph:"codex",color:"slate"},
  {id:"gemini",name:"Gemini CLI",glyph:"gemini",color:"blue"},
- {id:"opencode",name:"OpenCode",glyph:"opencode",color:"plum"}
+ {id:"opencode",name:"OpenCode",glyph:"opencode",color:"plum"},
+ ...[
+   ["workbuddy","WorkBuddy","green"],["antigravity","Antigravity App / CLI","lilac"],
+   ["cursor","Cursor","slate"],["copilot","GitHub Copilot CLI","plum"],["vscode","VS Code","blue"],
+   ["cline","Cline","slate"],["kimi","Kimi CLI","ink"],["kimi-code","Kimi Code CLI","blue"],["qwen","Qwen Code","lilac"],
+   ["kiro","Kiro","plum"],["windsurf","Windsurf","mint"],["openclaw","OpenClaw","peach"],["zcode","ZCode","blue"],
+   ["hermes","Hermes Agent","amber"],["deepseek","DeepSeek Harness","blue"]
+ ].map(([id,name,color])=>({id,name,color,glyph:"terminal"}))
 ];
+// These URLs are publisher-controlled documentation and official extension pages.
+const runtimeGuides = {
+ claude:["MCP · Skill · 插件清单","https://code.claude.com/docs/en/discover-plugins"],
+ codex:["MCP · Skill","https://developers.openai.com/codex/skills/"],
+ gemini:["MCP · Skill · 扩展清单","https://geminicli.com/docs/extensions/"],
+ opencode:["MCP · Skill","https://opencode.ai/docs/mcp-servers/"],
+ workbuddy:["MCP · Skill","https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide"],
+ antigravity:["MCP · Skill · 插件清单","https://antigravity.google/docs/customization-discovery/"],
+ cursor:["MCP · Skill","https://cursor.com/docs/context/mcp"],
+ copilot:["MCP · Skill","https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers"],
+ vscode:["MCP · 默认用户配置","https://code.visualstudio.com/docs/copilot/customization/mcp-servers"],
+ cline:["MCP · 原生配置 / VS Code 插件","https://marketplace.visualstudio.com/items?itemName=saoudrizwan.claude-dev"],
+ kimi:["MCP · Skill","https://moonshotai.github.io/kimi-cli/en/"],
+ "kimi-code":["MCP · Skill","https://www.kimi.com/code/docs/en/kimi-code-cli/configuration/data-locations.html"],
+ qwen:["MCP · Skill · 扩展清单","https://qwenlm.github.io/qwen-code-docs/en/users/extension/introduction/"],
+ kiro:["MCP · Skill","https://kiro.dev/docs/cli/chat/configuration/"],
+ windsurf:["MCP · Skill","https://docs.windsurf.com/windsurf/cascade/mcp"],
+ openclaw:["Skill","https://docs.openclaw.ai/tools/skills"],
+ zcode:["Skill","https://zcode.z.ai/en/docs/skill"],
+ hermes:["Skill","https://hermes-agent.nousresearch.com/docs/user-guide/features/skills"],
+ deepseek:["Skill · MCP（官方插件补丁）","https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/mcp/mcp-manager"]
+};
 const defaultArt = {MCP:["box","mint"],Skill:["wand","lilac"],Plugin:["puzzle","blue"],Hook:["branch","peach"],Command:["terminal","slate"],Agent:["cpu","lilac"],Rule:["shield","peach"]};
 function artFor(type){return Object.hasOwn(defaultArt,type)?defaultArt[type]:["box","lilac"]}
 const samples=[
@@ -27,9 +56,18 @@ function blankSpace(){return {runtimes:structuredClone(DEFAULT_RUNTIMES),entries
 function freshDatabase(){
  const demo=blankSpace();
  demo.entries=samples.map(([name,type,glyph,color,description,ids,enabled],index)=>({id:"sample-"+index,name,type,glyph,color,description,version:"",bindings:ids.split(",").map(runtime=>({runtime,enabled})),created:index}));
- return {schema:1,active:"demo",spaces:{demo,personal:blankSpace()}};
+ return {schema:1,active:"personal",spaces:{demo,personal:blankSpace()}};
 }
 function isObject(value){return value!==null&&typeof value==="object"&&!Array.isArray(value)}
+function hostPath(path){
+ const normalized=String(path||"").replaceAll("\\","/");
+ return /(?:^|\/)(?:(?:[\w-]*skills\/)?\.system|(?:plugins\/cache|cache|plugins)\/(?:openai-bundled|openai-primary-runtime)|(?:resources\/)?plugins\/workbuddy-builtin)(?:\/|$)/i.test(normalized);
+}
+function hostItem(item){
+ if(!item)return false;
+ return item.isBuiltin===true||item.bundled===true||["builtin","built-in","bundled","openclaw-bundled"].includes(item.source)
+   ||hostPath(item.path)||(!item.key&&hostPath(item.native?.key));
+}
 function cleanSpace(input){
  if(!isObject(input)||!Array.isArray(input.runtimes)||!Array.isArray(input.entries))throw Error("文件缺少运行环境或扩展清单。");
  const ids=new Set();
@@ -41,7 +79,7 @@ function cleanSpace(input){
  const entries=input.entries.map(e=>{
    if(!e||typeof e.id!=="string"||unique.has(e.id)||!e.id||typeof e.name!=="string"||!e.name.trim()||typeof e.type!=="string"||!e.type.trim()||!Array.isArray(e.bindings)||!e.bindings.length)throw Error("扩展信息无效。");
    unique.add(e.id);const used=new Set();
-   const bindings=e.bindings.map(b=>{
+   const bindings=e.bindings.filter(b=>!hostItem(e)&&!hostItem(b)).map(b=>{
      if(!b||!ids.has(b.runtime)||used.has(b.runtime)||typeof b.enabled!=="boolean")throw Error("扩展关联了无效的运行环境。");
      used.add(b.runtime);const binding={runtime:b.runtime,enabled:b.enabled};
      if(b.key!==undefined||b.config!==undefined){
@@ -53,14 +91,16 @@ function cleanSpace(input){
      return binding;
    });
    return {id:e.id,name:e.name,type:e.type,description:String(e.description||""),version:String(e.version||""),glyph:Object.hasOwn(glyphs,e.glyph)?e.glyph:"box",color:validColor(e.color),bindings,created:Number(e.created)||0};
- });
+ }).filter(e=>e.bindings.length);
  const keys=new Set();
  for(const e of entries)for(const b of e.bindings)if(b.key){const k=JSON.stringify([b.runtime,b.key]);if(keys.has(k))throw Error("同一运行环境含有重名的 MCP 配置。");keys.add(k)}
  const log=(Array.isArray(input.log)?input.log:[]).filter(l=>isObject(l)&&typeof l.text==="string"&&typeof l.time==="number").slice(0,200);
+ for(const preset of DEFAULT_RUNTIMES)if(!ids.has(preset.id))runtimes.push(structuredClone(preset));
  return {runtimes,entries,log};
 }
 function validColor(color){return ["mint","ink","lilac","forest","blush","blue","peach","slate","plum","orange","green","amber"].includes(color)?color:"lilac"}
 function mergeDetected(s,rt,item){
+ if(hostItem(item))return;
  let e=s.entries.find(e=>e.type===item.type&&e.bindings.some(b=>b.runtime===rt&&(item.key?b.key===item.key:(item.path&&b.path===item.path))));
  if(!e)e=s.entries.find(e=>e.type===item.type&&e.name===item.name&&!e.bindings.some(b=>b.runtime===rt));
  if(!e){const [glyph,color]=artFor(item.type);e={id:uid(),name:item.name,type:item.type,description:item.description||"",version:"",glyph,color,bindings:[],created:Date.now()};s.entries.unshift(e)}
@@ -77,10 +117,12 @@ function parseServers(data){
  });
 }
 function directoryItem(path){
+ if(hostPath(path))return null;
  const parts=path.replaceAll("\\","/").split("/"),file=parts.at(-1),parent=parts.at(-2)||"",p=parts.map(v=>v.toLowerCase());
  if(p.some(v=>["node_modules",".git",".venv","dist","vendor"].includes(v)))return null;
  if(file.toLowerCase()==="skill.md")return {name:parent||"Skill",type:"Skill",path};
- if(file==="plugin.json"&&[".claude-plugin",".codex-plugin"].includes(parent))return {name:parts.at(-3)||parent,type:"Plugin",path};
+ if(file==="plugin.json"&&[".claude-plugin",".codex-plugin",".antigravity-plugin"].includes(parent))return {name:parts.at(-3)||parent,type:"Plugin",path};
+ if(["qwen-extension.json","gemini-extension.json"].includes(file)||(file==="plugin.json"&&parts.at(-3)==="plugins"))return {name:parent,type:"Plugin",path};
  if(file==="hooks.json"&&parent==="hooks")return {name:(parts.at(-3)||parent)+" Hooks",type:"Hook",path};
  const match=[["commands","Command"],["agents","Agent"],["rules","Rule"]].find(([dir])=>p.slice(0,-1).includes(dir));
  if(match&&/\.md$/i.test(file))return {name:file.slice(0,-3),type:match[1],path};

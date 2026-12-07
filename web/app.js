@@ -27,10 +27,14 @@ function rtTag(id){const r=space().runtimes.find(x=>x.id===id);return '<span cla
 function button(act,text,glyph,cls="outline",id=""){return '<button type="button" class="'+cls+'" data-act="'+act+'" data-id="'+esc(id)+'">'+(glyph?icon(glyph,16):"")+esc(text)+'</button>'}
 function smallBtn(act,label,glyph,id="",extra=""){return '<button type="button" class="iconbtn '+extra+'" data-act="'+act+'" data-id="'+esc(id)+'" aria-label="'+esc(label)+'" title="'+esc(label)+'">'+icon(glyph,17)+'</button>'}
 function pill(t){const cls=TYPE_NAMES.includes(t)?t.toLowerCase():"custom";return '<span class="type-pill type-'+cls+'">'+esc(t)+'</span>'}
+function runtimeNav(r){
+ return '<button class="nav runtime '+(runtime===r.id&&page==="catalog"?"current":"")+'" data-act="scope" data-id="'+esc(r.id)+'">'+rtIcon(r)+'<span class="runtime-label">'+esc(r.name)+'</span></button>';
+}
 function renderNav(){
  const s=space();$("#side").innerHTML='<div class="brand"><img src="./mark.svg" alt=""><div><strong>Modu</strong><small>Agent 扩展管理台</small></div></div><nav aria-label="主导航"><div class="group"><div class="group-title">工作台</div>'+
  [["catalog","tiles","扩展管理"],["runtimes","cpu","运行环境"],["log","history","操作记录"]].map(([p,g,label])=>'<button class="nav '+(p===page&&!runtime?"current":"")+'" data-act="nav" data-id="'+p+'">'+icon(g,18)+label+(p==="catalog"?'<span class="nav-count">'+s.entries.length+'</span>':"")+'</button>').join("")+'</div><div class="group"><div class="group-title">按运行环境</div>'+
- s.runtimes.map(r=>'<button class="nav runtime '+(runtime===r.id&&page==="catalog"?"current":"")+'" data-act="scope" data-id="'+esc(r.id)+'">'+rtIcon(r)+'<span class="runtime-label">'+esc(r.name)+'</span></button>').join("")+
+ s.runtimes.slice(0,5).map(runtimeNav).join("")+
+ (s.runtimes.length>5?'<details class="more-runtimes" '+(s.runtimes.slice(5).some(r=>r.id===runtime)?"open":"")+'><summary>更多运行环境 · '+(s.runtimes.length-5)+'</summary>'+s.runtimes.slice(5).map(runtimeNav).join("")+'</details>':"")+
  '<button class="nav-add" data-act="add-runtime">'+icon("plus",14)+'添加运行环境</button></div></nav><button class="account" data-act="spaces"><span class="avatar">'+icon("workspace",19)+'</span><span><strong>'+spaceName()+'</strong><small>本机工作空间</small></span>'+icon("double",14)+'</button>';
  $("#topbar").innerHTML='<div class="crumb">'+smallBtn("mobile","打开导航","menu","","mobile-nav")+icon("workspace",16)+'<span>'+spaceName()+'</span><span class="sep">/</span><b>'+pageName()+'</b></div><div class="header-right"><span class="saved">'+(storageWarning?"存储异常":"本地存储")+'</span><button class="plain" data-act="export">'+icon("download",15)+'<span>导出配置</span></button></div>';
 }
@@ -42,6 +46,9 @@ function bindingsFor(e){return e.bindings.filter(b=>!runtime||b.runtime===runtim
 function stateOf(bs){return bs.every(b=>b.enabled)?"on":bs.some(b=>b.enabled)?"mixed":"off"}
 const states={on:"已启用",mixed:"部分启用",off:"已停用"};
 function toggleHtml(e,bs,rt=""){
+ if(["Plugin","Hook"].includes(e.type)&&bs.some(b=>b.native||b.path)){
+   return '<span class="small" title="在运行环境的官方插件管理器中调整">原生管理 · 只读</span>';
+ }
  const state=stateOf(bs),next=state==="on"?"停用":"启用";
  return '<button class="toggle-group '+state+'" data-act="toggle" data-id="'+esc(e.id)+'" data-rt="'+esc(rt)+'" aria-label="'+esc(next+" "+e.name+(rt?" · "+rtName(rt):"（所有关联环境）"))+'" aria-pressed="'+({on:"true",off:"false",mixed:"mixed"}[state])+'"><span class="toggle"></span>'+states[state]+'</button>';
 }
@@ -70,7 +77,18 @@ function results(){
 }
 function heading(title,desc,action=""){return '<div class="page-heading"><div><h1>'+esc(title)+'</h1><p>'+esc(desc)+'</p></div>'+action+'</div>'}
 function runtimesPage(){
- const s=space();return heading("运行环境","查看每个运行环境的扩展与本地配置。",'<div class="buttons">'+button("sync-all","同步所有运行环境","sync","primary")+button("add-runtime","添加环境","plus")+'</div>')+'<div class="runtime-grid">'+s.runtimes.map(r=>{const ext=s.entries.filter(e=>e.bindings.some(b=>b.runtime===r.id));const on=ext.filter(e=>e.bindings.some(b=>b.runtime===r.id&&b.enabled));return '<article class="runtime-card"><h3>'+rtIcon(r)+esc(r.name)+'</h3><p>'+ext.length+' 个扩展 · '+on.length+' 个已启用</p><div class="buttons">'+button("scope","查看扩展","grid","outline",r.id)+button("import","导入配置","upload","ghost",r.id)+button("mcp-export","MCP 配置","file","ghost",r.id)+(db.active==="personal"&&directories.has(r.id)?button("preview-dir","应用目录变更","folder","outline",r.id):"")+'</div></article>'}).join("")+'</div>';
+ const s=space();
+ const cards=s.runtimes.map(r=>{
+   const guide=Object.hasOwn(runtimeGuides,r.id)?runtimeGuides[r.id]:null;
+   const ext=s.entries.filter(e=>e.bindings.some(b=>b.runtime===r.id));
+   const on=ext.filter(e=>e.bindings.some(b=>b.runtime===r.id&&b.enabled));
+   const source=guide?'<p class="runtime-source">'+esc(guide[0])+' · <a target="_blank" rel="noopener noreferrer" href="'+esc(guide[1])+'">'+(r.id==="cline"?"官方插件":"官方文档")+'</a></p>':"";
+   return '<article class="runtime-card"><h3>'+rtIcon(r)+esc(r.name)+'</h3>'+source+'<p>'+ext.length+' 个扩展 · '+on.length+' 个已启用</p><div class="buttons">'+
+     button("scope","查看扩展","grid","outline",r.id)+button("import","导入配置","upload","ghost",r.id)+
+     (guide?.[0]==="Skill"?"":button("mcp-export","导出 MCP 清单","file","ghost",r.id))+
+     (db.active==="personal"&&directories.has(r.id)?button("preview-dir","应用目录变更","folder","outline",r.id):"")+'</div></article>';
+ });
+ return heading("运行环境","查看同步范围、官方配置和已登记的扩展。",'<div class="buttons">'+button("sync-all","同步所有运行环境","sync","primary")+button("add-runtime","添加环境","plus")+'</div>')+'<div class="runtime-grid">'+cards.join("")+'</div>';
 }
 function logPage(){const ls=space().log;return heading("操作记录","查看当前工作区最近的配置变更。")+(ls.length?'<div class="log-list">'+ls.map(l=>'<div class="log-item">'+icon("history",16)+'<span>'+esc(l.text)+'</span><time>'+esc(new Date(l.time).toLocaleString("zh-CN",{hour12:false}))+'</time></div>').join("")+'</div>':empty("history","还没有操作记录","添加、导入或调整扩展后，变更会显示在这里。"))}
 function render(){renderNav();$("#main").innerHTML=(storageWarning?'<p class="notice">'+esc(storageWarning)+'</p>':"")+(page==="catalog"?hero()+stats()+listSkeleton():page==="runtimes"?runtimesPage():logPage());if(page==="catalog")results()}

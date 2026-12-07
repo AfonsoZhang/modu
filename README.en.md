@@ -1,6 +1,6 @@
 # Modu
 
-Modu is a local extension manager for Claude Code, Codex CLI, Gemini CLI and OpenCode. Inspect the installed extensions in one workspace, change their state per runtime, and optionally distribute compatible MCP servers or complete Skill packages. The current interface is in Simplified Chinese.
+Modu manages extensions across 19 agent runtimes. Inspect user-level configuration in one workspace and distribute compatible MCP servers and complete Skill packages. Runtime cards link to publisher documentation or the official extension. The interface is in Simplified Chinese.
 
 [中文说明](README.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
 
@@ -21,6 +21,17 @@ Select **同步所有运行环境** to discover the configured runtimes and impo
 MCP distribution supports compatible stdio commands and arguments. Skill distribution copies the definition, scripts and resources into missing destinations. The sync report identifies incompatible definitions and conflicts. Plugin and Hook manifests are inventory-only.
 
 To register another compatible runtime, copy `modu-runtimes.example.json` to `modu-runtimes.json`, edit the local paths and restart the launcher. The supported configuration shapes are `mcpServers` JSON/JSONC, `mcp_servers` TOML and OpenCode MCP JSON/JSONC.
+
+| Sync scope | Built-in runtimes |
+| --- | --- |
+| MCP and Skills | Claude Code, Codex CLI, Gemini CLI, OpenCode, WorkBuddy, Antigravity App / CLI, Cursor, GitHub Copilot CLI, Kimi CLI, Kimi Code CLI, Qwen Code, Kiro, Windsurf |
+| Skills and MCP through an official plugin overlay | DeepSeek Harness |
+| MCP configuration | VS Code (existing default user MCP profile), Cline (native or official VS Code extension configuration) |
+| Skills | OpenClaw, Hermes Agent, ZCode |
+
+Modu hides host-provided items from inventory and distribution when their origin is identifiable from reserved directories, WorkBuddy's builtin source records or matching Hermes bundled-package hashes. User-installed official extensions remain manageable. New workspaces open the personal inventory.
+
+DeepSeek Harness discovers personal Skills in `DSH_HOME/skills` and shared Skills in `DSH_AGENTS_HOME/skills`. These default to `~/.dsh/skills` and `~/.agents/skills`. Modu can distribute directory packages and manage flat Markdown Skills locally. MCP distribution produces a separate `modu-mcp.patch.yml` under the Harness home with one official `@deepseek-ai/dsh-mcp-manager/server` row per service. Load it using a profile that mounts MCP Manager, for example `dsh --profile web --patch "<absolute patch path>"`. The sync panel displays the actual path. Other profiles and live registrations are managed in Harness. [Official MCP Manager](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/mcp/mcp-manager)
 
 ## Build and test
 

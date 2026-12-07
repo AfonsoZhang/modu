@@ -6,7 +6,7 @@ async function discoverDirectory(rt){
  async function walk(dir,path){
  for await(const [name,handle] of dir.entries()){
    if(handle.kind==="directory"){
-     if(!["node_modules",".git",".venv","dist","vendor","__pycache__"].includes(name))await walk(handle,path+"/"+name);
+     if(!hostPath(path+"/"+name)&&!["node_modules",".git",".venv","dist","vendor","__pycache__"].includes(name))await walk(handle,path+"/"+name);
      continue;
    }
    const disabled=name.endsWith(disabledSuffix),base=disabled?name.slice(0,-disabledSuffix.length):name;
