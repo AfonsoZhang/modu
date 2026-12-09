@@ -19,6 +19,23 @@ async function nativeRequest(route,body){
  const output=await r.json();if(!r.ok)throw Error(route==="detect"&&r.status===404?"请关闭旧版启动器，使用新版启动器重新打开 Modu。":output.error||"本机请求失败");if(output.scope!=="desktop"||!Array.isArray(output.runtimes)||!output.runtimes.every(r=>r.platform==="desktop"&&desktopRuntime(r)))throw Error("请关闭旧版启动器，使用本版启动器重新同步桌面应用。");return output;
 }
 let detectedEnvironments=null, detectionBusy=false, detectionError="", detectionTime="", detectionWarnings=[];
+let inventoryReports=null;
+function inventoryComplete(rt=""){
+ if(!detectedEnvironments||!inventoryReports||detectionBusy||detectionError)return false;
+ const complete=id=>{
+   const report=inventoryReports.get(id);
+   return !!report&&["ready","absent"].includes(report.status)&&report.issues.length===0;
+ };
+ if(rt)return complete(rt);
+ return [...detectedEnvironments.values()].every(row=>row.status==="absent"||(foundEnvironment(row.id)&&complete(row.id)));
+}
+function recordInventory(reports){
+ inventoryReports=new Map(reports.map(r=>[r.id,r]));
+}
+function launcherHint(){
+ if(typeof location!=="undefined"&&location.hostname==="127.0.0.1")return "请使用启动器打开的标签页，当前页面未连接本机会话。";
+ return "要读取本机扩展，请解压 Modu-Sync.zip。Windows 双击 Start-Modu.cmd，macOS 用 Python 3.11 或更高版本运行 modu_sync.py。";
+}
 const environmentLabels={installed:"已检测到应用",profile:"仅发现桌面配置",absent:"未检测到",unknown:"无法确认"};
 function foundEnvironment(id){
  const status=detectedEnvironments?.get(id)?.status;
@@ -44,11 +61,11 @@ function environmentStrip(){
  const found=rows.filter(r=>r.status==="installed").length, profiles=rows.filter(r=>r.status==="profile").length;
  const profileSummary=profiles>0?' · '+profiles+' 个仅有桌面配置':'';
  const summary=detectedEnvironments?'发现 '+found+' 个桌面应用'+profileSummary:'等待本机检测';
- const title=detectionBusy?"正在检测桌面应用和扩展…":detectionError?"本机检测未完成":nativeToken?summary:"离线页面";
+ const title=detectionBusy?"正在检测桌面应用和扩展…":detectionError?"本机检测未完成":nativeToken?summary:"未连接本机启动器";
  const note=[detectionError, ...(detectionWarnings||[]), detectionTime&&"上次检测 "+detectionTime].filter(Boolean).join(" · ");
  const action=detectionBusy?'<button class="outline" disabled>检测中</button>':button("detect",nativeToken?"重新检测":"如何检测","search");
  return '<section class="environment-strip" id="environmentStrip" aria-label="本机环境"><div role="status"><strong>'+esc(title)+'</strong>'+
- (note?'<small>'+esc(note)+'</small>':!nativeToken?'<small>使用本机启动器打开即可自动检测。</small>':"")+'</div><div class="buttons">'+
+ (note?'<small>'+esc(note)+'</small>':!nativeToken?'<small>'+esc(launcherHint())+'</small>':"")+'</div><div class="buttons">'+
  (page!=="runtimes"?button("nav","查看环境","","ghost","runtimes"):"")+action+'</div></section>';
 }
 function updateDetectionView(){
@@ -65,17 +82,32 @@ async function detectEnvironments(){
    if(!result.runtimes.every(r=>Object.hasOwn(environmentLabels,r.status)))throw Error("启动器返回了未知的检测状态，请更新后重试。");
    detectedEnvironments=new Map(result.runtimes.map(r=>[r.id,r]));
    detectionWarnings=Array.isArray(result.warnings)?result.warnings:[];
-   if(Array.isArray(result.inventory)){
-     const reports=result.inventory.filter(r=>foundEnvironment(r.id));
+   inventoryReports=null;
+   let inventory=result.inventory;
+   if(!Array.isArray(inventory)){
+     // Earlier launchers returned desktop detection and the extension catalog separately.
+     // An empty preview reads the catalog without enabling distribution or applying changes.
+     try{
+       const preview=await nativeRequest("plan",{edits:[],blocked:[],share:false,skills:false});
+       if(Array.isArray(preview.actions)&&preview.actions.length===0)inventory=preview.runtimes;
+     }catch{/* Keep the desktop detections when the legacy catalog cannot be read. */}
+     detectionWarnings.push("当前启动器版本较旧。请重新运行新版启动器以读取完整的用户插件清单。");
+   }
+   if(Array.isArray(inventory)){
+     const reports=inventory.filter(r=>foundEnvironment(r.id)&&Array.isArray(r.rows)&&Array.isArray(r.issues));
      const workspace=structuredClone(space());
      settleNative(workspace,reports);
      db.spaces.personal=workspace;
+     // A legacy preview may cover MCP but omit registered user plugins.
+     if(Array.isArray(result.inventory))recordInventory(reports);
+     const unavailable=listedEnvironments().filter(r=>!reports.some(report=>report.id===r.id&&["ready","absent"].includes(report.status)));
+     if(unavailable.length)detectionWarnings.push("未读取到扩展配置："+unavailable.map(r=>r.name).join("、"));
      for(const report of reports)for(const issue of report.issues)detectionWarnings.push(report.name+" · "+issue);
    }else{
-     detectionWarnings.push("当前启动器只返回了应用列表。请关闭它并从新版运行包重新打开，以自动读取扩展。");
+     detectionWarnings.push("已发现桌面环境，尚未取得扩展清单。");
    }
    detectionTime=new Date().toLocaleTimeString("zh-CN",{hour12:false});
- }catch(err){detectedEnvironments=null;detectionTime="";detectionWarnings=[];detectionError=err.message}
+ }catch(err){inventoryReports=null;detectedEnvironments=null;detectionTime="";detectionWarnings=[];detectionError=err.message}
  finally{detectionBusy=false;updateDetectionView()}
 }
 function editsForNative(s){
@@ -178,6 +210,7 @@ async function syncNative(share=false,quick=false){
  const report=await nativeRequest("plan",{...desired,share});
  if(report.actions.some(a=>a.type!=="MCP"))throw Error("请更新本机启动器，仅应用 MCP 服务变更。");
  change((s,d)=>{settleNative(s,report.runtimes);d.active="personal"},"同步本机运行环境清单","personal");
+ recordInventory(report.runtimes);
  lastSync={...report,share,raw};resetFilters();render();if(quick&&report.actions.length)await applyNative();else nativePanel(report);
 }
 async function adoptNativeChanges(){
@@ -203,6 +236,7 @@ async function applyNative(){
  const issues=lastSync.issues;
  const result=await nativeRequest("apply",{token:lastSync.token});
  change(s=>settleNative(s,result.runtimes,result.done),"同步所有运行环境，已应用 "+result.done.length+" 项变更","personal");
+ recordInventory(result.runtimes);
  lastSync=null;render();nativePanel({...result,issues:[...issues,...result.issues]},true,result.done);
 }
 function downloadLauncher(){

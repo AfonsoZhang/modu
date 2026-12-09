@@ -8,6 +8,9 @@ const html=readFileSync(path.join(__dirname,"../dist/Modu.html"),"utf8");
 const script=html.match(/<script>\s*([\s\S]*?)<\/script>/)[1];run(script);
 (async()=>{
 assert.match(node("#main").innerHTML,/同步所有运行环境/);
+assert.match(run("stats()"),/扩展总数<\/small><strong>—/);
+assert.doesNotMatch(node("#side").innerHTML,/nav-count/);
+assert.doesNotMatch(node("#results").innerHTML,/共 0 个扩展/);
 await run("runSync()");assert.match(node("#dialog").innerHTML,/下载本机启动器/);
 await run('action({dataset:{act:"detect"}})');assert.match(node("#dialog").innerHTML,/Start-Modu.cmd/);
 assert.equal(calls.length,0);
@@ -88,5 +91,36 @@ await vm.runInContext('detectEnvironments()',boot);
 assert.equal(inBoot('space().entries.find(e=>e.name==="filesystem").bindings[0].enabled'),false);
 assert.equal(inBoot('space().entries.filter(e=>e.name==="filesystem").length'),1);
 assert.deepEqual(bootCalls,["/api/detect","/api/detect"]);
+assert.match(inBoot("stats()"),/扩展总数<\/small><strong>2/);
+const installed={id:"workbuddy",platform:"desktop",name:"WorkBuddy",status:"installed"};
+async function checkScan(payload,count){
+ boot.fetch=async()=>({ok:true,json:async()=>({scope:"desktop",runtimes:[installed],...payload})});
+ await inBoot("detectEnvironments()");
+ assert.ok(inBoot("stats()").includes("扩展总数</small><strong>"+count+"</strong>"));
+}
+const legacyCalls=[];
+boot.fetch=async(url,init)=>{
+ legacyCalls.push([url,JSON.parse(init.body)]);
+ return {ok:true,json:async()=>url.endsWith("/detect")?{scope:"desktop",runtimes:[installed]}:
+   {scope:"desktop",runtimes:[{...runtime,rows:[{...row,key:"legacy",name:"legacy"}]}],actions:[]}};
+};
+await inBoot("detectEnvironments()");
+assert.deepEqual(legacyCalls.map(c=>c[0]),["/api/detect","/api/plan"]);
+assert.deepEqual(legacyCalls[1][1],{edits:[],blocked:[],share:false,skills:false,scope:"desktop"});
+assert.match(node("#results").innerHTML,/legacy/);
+assert.match(inBoot("stats()"),/扩展总数<\/small><strong>—/);
+await checkScan({},"—");
+assert.doesNotMatch(node("#results").innerHTML,/共 0 个扩展/);
+await checkScan({inventory:[{...runtime,issues:["配置不可读"],rows:[]}]},"—");
+inBoot('db=freshDatabase()');
+await checkScan({inventory:[{...runtime,rows:[]}]},"0");
+await checkScan({inventory:[{...runtime,status:"absent",rows:[]}]},"0");
+assert.match(node("#results").innerHTML,/共 0 个扩展/);
+inBoot("detectionBusy=true");
+assert.match(inBoot("stats()"),/扩展总数<\/small><strong>—/);
+inBoot("detectionBusy=false");
+boot.fetch=async()=>{throw Error("offline")};
+await inBoot("detectEnvironments()");
+assert.match(inBoot("stats()"),/扩展总数<\/small><strong>—/);
 console.log("PASS one-click plan and apply; bundled app startup, launcher fallback, scan, native metadata persistence, scoped changes, apply, disabled tombstones, remembered sharing, conflicts and explicit adoption.");
 })().catch(e=>{console.error(e);process.exitCode=1});

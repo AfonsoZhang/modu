@@ -22,12 +22,14 @@
 """Modu local runtime sync. Requires Python 3.11+. Only serves the adjacent Modu.html."""
 import argparse
 import copy
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import stat
 import subprocess
 import sys
@@ -738,6 +740,17 @@ def configured_specs(home, custom_file):
                        "dirs":{"plugins":root/"plugins"}}
     return specs
 
+class LocalServer(ThreadingHTTPServer):
+    allow_reuse_port = False
+
+    def server_bind(self):
+        if sys.platform == "win32":
+            # With SO_REUSEADDR two Windows launchers can accept each other's sessions.
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def start_server(folder, specs, port=47635):
     manager=Manager(specs)
     secret=secrets.token_urlsafe(32)
@@ -784,12 +797,25 @@ def start_server(folder, specs, port=47635):
                 self.api(200,{"scope":"desktop",**value})
             except (OSError,ValueError,KeyError,TypeError,IndexError) as err:
                 self.api(400,{"error":str(err)})
-    server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
+    server=LocalServer(("127.0.0.1",port),Handler)
     return server,f"http://127.0.0.1:{server.server_port}/#modu={secret}"
+
+def start_launcher(folder, specs, port=None):
+    if port is not None:
+        return start_server(folder, specs, port)
+    try:
+        return start_server(folder, specs)
+    except OSError as err:
+        if err.errno != errno.EADDRINUSE and getattr(err, "winerror", None) != 10048:
+            raise
+    # An existing launcher can serve new HTML while still running the old detection code.
+    print("默认端口已占用，新版管理台将在另一个本机端口打开。")
+    return start_server(folder, specs, 0)
+
 
 def main():
     parser=argparse.ArgumentParser(description="Modu 本机同步")
-    parser.add_argument("--port",type=int,default=47635)
+    parser.add_argument("--port",type=int)
     parser.add_argument("--no-browser",action="store_true")
     args=parser.parse_args()
     folder = Path(__file__).resolve().parent
@@ -802,7 +828,7 @@ def main():
         build(frontend)
 
     specs = configured_specs(Path.home(), folder / "modu-runtimes.json")
-    server, url = start_server(frontend, specs, args.port)
+    server, url = start_launcher(frontend, specs, args.port)
     if args.no_browser:print(url)
     else:webbrowser.open(url)
     print("Modu 本机同步已启动。保持窗口开启，按 Ctrl+C 退出。")

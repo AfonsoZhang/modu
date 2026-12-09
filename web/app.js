@@ -49,14 +49,14 @@ function runtimeNav(r){
 function renderNav(){
  const navRuntimes=listedEnvironments();
  $("#side").innerHTML='<div class="brand"><img src="./mark.svg" alt=""><div><strong>Modu</strong><small>Agent 扩展管理台</small></div></div><nav aria-label="主导航"><div class="group"><div class="group-title">工作台</div>'+
- [["catalog","tiles","扩展管理"],["runtimes","cpu","运行环境"],["log","history","操作记录"]].map(([p,g,label])=>'<button class="nav '+(p===page&&!runtime?"current":"")+'" data-act="nav" data-id="'+p+'">'+icon(g,18)+label+(p==="catalog"?'<span class="nav-count">'+visibleEntries().length+'</span>':"")+'</button>').join("")+'</div><div class="group"><div class="group-title">本机检测到</div>'+
+ [["catalog","tiles","扩展管理"],["runtimes","cpu","运行环境"],["log","history","操作记录"]].map(([p,g,label])=>'<button class="nav '+(p===page&&!runtime?"current":"")+'" data-act="nav" data-id="'+p+'">'+icon(g,18)+label+(p==="catalog"&&inventoryComplete()?'<span class="nav-count">'+visibleEntries().length+'</span>':"")+'</button>').join("")+'</div><div class="group"><div class="group-title">本机检测到</div>'+
  navRuntimes.map(runtimeNav).join("")+
  '</div></nav><div class="account"><span class="avatar">'+icon("workspace",19)+'</span><strong>个人工作区</strong></div>';
  $("#topbar").innerHTML='<div class="crumb">'+smallBtn("mobile","打开导航","menu","","mobile-nav")+icon("workspace",16)+'<span>'+spaceName()+'</span><span class="sep">/</span><b>'+pageName()+'</b></div><div class="header-right"><span class="saved">'+(storageWarning?"存储异常":"本地存储")+'</span><button class="plain" data-act="export">'+icon("download",15)+'<span>导出配置</span></button></div>';
 }
 function stats(){
  const entries=visibleEntries(),items=[["box","lilac","扩展总数",entries.length],["bolt","mint","已启用扩展",entries.filter(e=>e.bindings.some(b=>foundEnvironment(b.runtime)&&b.enabled&&b.enabledKnown!==false)).length],["cpu","blue","已检测到环境",listedEnvironments().length],["shapes","amber","扩展类型",new Set(entries.map(e=>e.type)).size]];
- return '<div class="stats" id="workspaceStats">'+items.map(([g,c,label,n])=>'<div class="stat"><span class="stat-ico '+c+'">'+icon(g,22)+'</span><div><small>'+label+'</small><strong>'+n+'</strong></div></div>').join("")+'</div>';
+ return '<div class="stats" id="workspaceStats">'+items.map(([g,c,label,n])=>'<div class="stat"><span class="stat-ico '+c+'">'+icon(g,22)+'</span><div><small>'+label+'</small><strong>'+((g==="cpu"?detectedEnvironments&&!detectionBusy&&!detectionError:inventoryComplete())?n:"—")+'</strong></div></div>').join("")+'</div>';
 }
 function visibleEntries(){return space().entries.filter(e=>e.bindings.some(b=>foundEnvironment(b.runtime)))}
 function bindingsFor(e,rt=runtime){return e.bindings.filter(b=>foundEnvironment(b.runtime)&&(!rt||b.runtime===rt))}
@@ -83,7 +83,7 @@ function listSkeleton(){
  const types=[...new Set(filteredByRuntime.map(e=>e.type))].sort((a,b)=>(TYPE_NAMES.includes(a)?TYPE_NAMES.indexOf(a):99)-(TYPE_NAMES.includes(b)?TYPE_NAMES.indexOf(b):99));
  const tab=(val,label,num)=>'<button class="tab '+(val===kind?"current":"")+'" data-act="type" aria-pressed="'+(val===kind)+'" data-id="'+esc(val)+'">'+esc(label)+(num===null?"":'<span>'+num+'</span>')+'</button>';
  return '<section aria-label="扩展清单"><div class="section-head"><h2>'+esc(runtime?rtName(runtime)+" 的扩展":"扩展库")+'</h2><div class="view-switch" aria-label="视图">'+["grid","list"].map((v,i)=>'<button aria-label="'+["卡片视图","列表视图"][i]+'" title="'+["卡片视图","列表视图"][i]+'" class="'+(view===v?"current":"")+'" data-act="view" aria-pressed="'+(view===v)+'" data-id="'+v+'">'+icon(v,15)+'</button>').join("")+'</div></div><div class="filters"><label class="searchbox">'+icon("search",17)+'<input id="search" aria-label="搜索扩展" placeholder="搜索扩展名称、描述或类型…" value="'+esc(query)+'"><kbd>/</kbd></label>'+
- selectBox("runtimeFilter","筛选运行环境",[["","全部运行环境"],...listedEnvironments().map(r=>[r.id,r.name])],runtime,"cpu")+selectBox("statusFilter","筛选启用状态",[["","全部状态"],["on","已启用"],["mixed","部分启用"],["off","已停用"]],status,"sliders")+'</div><div class="tabrow">'+tab("","全部扩展",filteredByRuntime.length)+types.map(t=>tab(t,typeLabels[t],null)).join("")+'</div><div id="results"></div></section>';
+ selectBox("runtimeFilter","筛选运行环境",[["","全部运行环境"],...listedEnvironments().map(r=>[r.id,r.name])],runtime,"cpu")+selectBox("statusFilter","筛选启用状态",[["","全部状态"],["on","已启用"],["mixed","部分启用"],["off","已停用"]],status,"sliders")+'</div><div class="tabrow">'+tab("","全部扩展",inventoryComplete(runtime)?filteredByRuntime.length:null)+types.map(t=>tab(t,typeLabels[t],null)).join("")+'</div><div id="results"></div></section>';
 }
 function empty(g,title,desc,act,label){return '<div class="empty">'+icon(g,28)+'<h3>'+esc(title)+'</h3><p>'+esc(desc)+'</p>'+(act?button(act,label,"","outline"):"")+'</div>'}
 function rowArt(e,size=24){return '<span class="ext-ico '+validColor(e.color)+'">'+icon(e.glyph,size)+'</span>'}
@@ -92,15 +92,16 @@ function results(){
  const s=space(),q=query.trim().toLocaleLowerCase(),ls=s.entries.filter(e=>{const bs=bindingsFor(e);return bs.length&&(!kind||e.type===kind)&&(!status||stateOf(bs)===status)&&(!q||[e.name,e.description,e.type,typeLabels[e.type],...bs.map(b=>rtName(b.runtime))].join(" ").toLocaleLowerCase().includes(q))});
  const rtTags=e=>'<div class="card-runtimes">'+bindingsFor(e).map(b=>rtTag(b.runtime)).join("")+'</div>';
  let html;
- if(!ls.length){html=!listedEnvironments().length?environmentEmpty():visibleEntries().length?empty("search","没有匹配的扩展","可以调整关键词或清除当前筛选。","reset","清除筛选"):empty("box","工作区还没有扩展","导入本地配置，或添加第一个扩展。","import","导入配置")}
+ if(!ls.length){html=!listedEnvironments().length?environmentEmpty():!inventoryComplete(runtime)?empty("search","扩展清单尚未读完","请查看上方检测状态，或重新检测。"):visibleEntries().length?empty("search","没有匹配的扩展","可以调整关键词或清除当前筛选。","reset","清除筛选"):empty("box","工作区还没有扩展","导入本地配置，或添加第一个扩展。","import","导入配置")}
  else if(view==="grid"){html='<div class="cards">'+ls.map(e=>'<article class="card"><div class="card-core"><div class="card-top">'+rowArt(e)+pill(e.type)+'</div>'+titleBtn(e)+'<p class="card-desc">'+esc(e.description||"暂无描述")+'</p>'+rtTags(e)+'</div><div class="card-foot">'+toggleHtml(e,bindingsFor(e),runtime)+smallBtn("detail","管理 "+e.name,"dots",e.id)+'</div></article>').join("")+'</div>'}
  else{html='<div class="table-wrap"><table><thead><tr><th>扩展名称</th><th>类型</th><th>运行环境</th><th>状态</th><th>管理</th></tr></thead><tbody>'+ls.map(e=>'<tr><td><div class="table-name">'+rowArt(e)+titleBtn(e)+'</div></td><td>'+pill(e.type)+'</td><td>'+rtTags(e)+'</td><td class="table-state">'+toggleHtml(e,bindingsFor(e),runtime)+'</td><td>'+smallBtn("detail","管理 "+e.name,"dots",e.id)+'</td></tr>').join("")+'</tbody></table></div>'}
- $("#results").innerHTML=html+'<p class="result-caption">共 '+ls.length+' 个扩展 · '+spaceName()+'</p>';
+ const caption=inventoryComplete(runtime)?"共 "+ls.length+" 个扩展":ls.length?"已列出 "+ls.length+" 个扩展":"";
+ $("#results").innerHTML=html+(caption?'<p class="result-caption">'+caption+' · '+spaceName()+'</p>':"");
 }
 function heading(title,desc,action=""){return '<div class="page-heading"><div><h1>'+esc(title)+'</h1><p>'+esc(desc)+'</p></div>'+action+'</div>'}
 function environmentEmpty(){
  if(detectionBusy)return empty("search","正在检测桌面 Agent","检测完成后会在这里显示结果。");
- if(!nativeToken)return empty("cpu","等待本机检测","使用本机启动器打开 Modu，查看此设备上的桌面 Agent。");
+ if(!nativeToken)return empty("cpu","等待本机检测","连接启动器后会自动读取宿主插件和 MCP 服务。");
  if(detectionError)return empty("cpu","暂时无法显示环境","请重新检测本机环境。");
  return empty("cpu","未检测到桌面 Agent","安装桌面应用后，可点击「重新检测」。");
 }
@@ -112,7 +113,7 @@ function runtimesPage(){
    const on=ext.filter(e=>e.bindings.some(b=>b.runtime===r.id&&b.enabled&&b.enabledKnown!==false));
    const source=guide?'<p class="runtime-source">'+esc(guide[0])+' · <a target="_blank" rel="noopener noreferrer" href="'+esc(guide[1])+'">'+"官方文档"+'</a></p>':"";
    if(!s.runtimes.some(item=>item.id===r.id))return '<article class="runtime-card"><h3>'+rtIcon(r)+esc(r.name)+'</h3>'+environmentStatus(r.id)+'</article>';
-   return '<article class="runtime-card"><h3>'+rtIcon(r)+esc(r.name)+'</h3>'+environmentStatus(r.id)+source+'<p>'+ext.length+' 个扩展 · '+on.length+' 个已启用</p><div class="buttons">'+
+   return '<article class="runtime-card"><h3>'+rtIcon(r)+esc(r.name)+'</h3>'+environmentStatus(r.id)+source+(inventoryComplete(r.id)?'<p>'+ext.length+' 个扩展 · '+on.length+' 个已启用</p>':'<p>扩展数待确认</p>')+'<div class="buttons">'+
      button("scope","查看扩展","grid","outline",r.id)+button("import","导入配置","upload","ghost",r.id)+
      (r.id==="zcode"?"":button("mcp-export","导出 MCP 清单","file","ghost",r.id))+'</div></article>';
  });

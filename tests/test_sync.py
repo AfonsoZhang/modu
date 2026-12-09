@@ -1,4 +1,6 @@
 import io
+import errno
+from unittest.mock import patch
 import json
 from pathlib import Path
 import tempfile
@@ -81,6 +83,23 @@ class SyncTests(unittest.TestCase):
         p=self.manager.plan([],True);self.assertFalse(p["actions"]);self.assertTrue(p["issues"])
         self.specs["custom"]={**self.specs["antigravity"],"name":"Custom Runtime"}
         self.assertIn("custom",self.manager.inspect())
+    def test_new_launcher_can_open_alongside_an_old_instance(self):
+        busy=OSError(errno.EADDRINUSE,"in use")
+        with patch.object(m,"start_server",side_effect=[busy,("server","url")]) as start:
+            self.assertEqual(m.start_launcher(self.home,self.specs),("server","url"))
+            self.assertEqual(start.call_args.args,(self.home,self.specs,0))
+        for port,error in [(47635,busy),(None,PermissionError())]:
+            with patch.object(m,"start_server",side_effect=error) as start, self.assertRaises(OSError):
+                m.start_launcher(self.home,self.specs,port)
+            self.assertEqual(start.call_count,1)
+
+    def test_two_launchers_do_not_share_a_listening_port(self):
+        first,_=m.start_server(self.home,self.specs,0)
+        self.addCleanup(first.server_close)
+        with self.assertRaises(OSError):
+            second,_=m.start_server(self.home,self.specs,first.server_port)
+            self.addCleanup(second.server_close)
+
     def test_http_handlers(self):
         (self.home/"Modu.html").write_text("<html>Modu</html>")
         server,url=m.start_server(self.home,self.specs,0)
