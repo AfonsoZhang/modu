@@ -67,6 +67,7 @@ function cleanSpace(input){
      if(b.key!==undefined||b.config!==undefined){
        if(e.type!=="MCP"||typeof b.key!=="string"||!b.key.trim()||!isObject(b.config))throw Error("MCP 配置格式无效。");
        binding.key=b.key;binding.config=b.config;
+       if(b.configFormat==="native"&&!b.native)binding.configFormat="native";
      }
      if(typeof b.path==="string")binding.path=b.path;
      if(isObject(b.native)&&["key","rev","base","format"].every(k=>typeof b.native[k]==="string"))binding.native={key:b.native.key,rev:b.native.rev,base:b.native.base,format:b.native.format};
@@ -87,7 +88,7 @@ function mergeDetected(s,rt,item){
  if(!e)e=s.entries.find(e=>e.type===item.type&&e.name===item.name&&!e.bindings.some(b=>b.runtime===rt));
  if(!e){const [glyph,color]=artFor(item.type);e={id:uid(),name:item.name,type:item.type,description:item.description||"",version:"",glyph,color,bindings:[],created:Date.now()};s.entries.unshift(e)}
  const binding=e.bindings.find(b=>b.runtime===rt)||{runtime:rt,enabled:item.enabled!==false};
- if(item.key){binding.key=item.key;binding.config=item.config;binding.enabled=true}
+ if(item.key){binding.key=item.key;binding.config=item.config;delete binding.configFormat;binding.enabled=true}
  if(item.path)binding.path=item.path;
  if(item.enabledKnown===false)binding.enabledKnown=false;
  if(!e.bindings.includes(binding))e.bindings.push(binding);

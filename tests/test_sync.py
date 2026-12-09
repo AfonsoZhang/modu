@@ -51,6 +51,28 @@ class SyncTests(unittest.TestCase):
         self.assertTrue(all(op["type"] == "MCP" for op in result["done"]))
         self.assertFalse((self.home/".agents"/"skills"/"demo").exists())
         self.assertEqual(self.manager.plan([],True)["actions"],[])
+    def test_manual_service_configs_survive_plan_apply_and_rescan(self):
+        url = "https://example.test/mcp"
+        remote = {"codex": {"url": url}, "opencode": {"type": "remote", "url": url},
+                  "workbuddy": {"type": "streamableHttp", "url": url}, "antigravity": {"serverUrl": url}}
+        local = {"command": "node", "args": ["a path/server.js", "--verbose"]}
+        edits = [{"rt": rt, "type": "MCP", "key": name, "config": config,
+                  "portableInput": portable, "rev": "absent", "enabled": True}
+                 for rt, native in remote.items()
+                 for name, config, portable in [("manual-url", native, False), ("manual-stdio", local, True)]]
+        plan = self.manager.plan(edits, False)
+        self.assertFalse(plan["issues"])
+        self.assertEqual(len(plan["actions"]), len(edits))
+        result = self.manager.apply(plan["token"])
+        self.assertFalse(result["issues"])
+        for rt, native in remote.items():
+            self.assertEqual(self.row(rt, "MCP", "manual-url")["config"], native)
+            expected = {"type": "local", "command": [local["command"], *local["args"]]} if rt == "opencode" else local
+            self.assertEqual(self.row(rt, "MCP", "manual-stdio")["config"], expected)
+        repeat = self.manager.plan(edits, False)
+        self.assertFalse(repeat["actions"])
+        self.assertFalse(repeat["issues"])
+
     def test_conflicts_and_blocked_targets(self):
         old=self.edit("workbuddy","MCP","files",enabled=False)
         self.cfg("workbuddy",'{"mcpServers":{"files":{"command":"different"}}}')

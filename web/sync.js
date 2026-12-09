@@ -123,7 +123,7 @@ function editsForNative(s){
      if(b.key!==b.native.key||!isObject(b.config))throw Error(e.name+" 的原生 MCP 键名或配置已移除，请恢复原键名后同步。");
      edits.push({rt:b.runtime,type:"MCP",key:b.native.key,rev:b.native.rev,enabled:b.enabled,config:b.config});
    }else if(!b.native&&b.key&&b.config&&b.enabled){
-     edits.push({rt:b.runtime,type:"MCP",key:b.key,rev:"absent",enabled:true,config:b.config,portableInput:true});
+     edits.push({rt:b.runtime,type:"MCP",key:b.key,rev:"absent",enabled:true,config:b.config,portableInput:b.configFormat!=="native"});
    }
  }
  return {edits,blocked};
@@ -161,6 +161,7 @@ function settleNative(s,reports,done=[],adopt=false){
      }
      if(!b){b={runtime:rt};e.bindings.push(b)}
      Object.assign(b,candidate);
+     delete b.configFormat;
      if(row.enabledKnown===false||(legacyLauncher&&row.type==="Plugin"&&row.enabledKnown===undefined))b.enabledKnown=false;else delete b.enabledKnown;
      b.native={key:row.key,rev:row.rev,base:nativeValue(b),format:report.format||""};
    }

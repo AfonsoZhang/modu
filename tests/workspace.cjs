@@ -25,7 +25,7 @@ assert.match(addDialog,/name="runtime" value="workbuddy" checked/);
 assert.match(addDialog,/<option value="workbuddy" selected/);
 assert.match(addDialog,/data-act="pick-dir" hidden/);
 assert.match(addDialog,/id="panel-file"[^>]+hidden/);
-assert.match(addDialog,/手动填写[\s\S]*从文件导入/);
+assert.match(addDialog,/手动配置 MCP[\s\S]*从文件导入/);
 run('runtime="antigravity";addModal();runtime=""');
 assert.match(el("#dialog").innerHTML,/name="runtime" value="antigravity" checked/);
 assert.match(el("#dialog").innerHTML,/<option value="antigravity" selected/);
@@ -33,6 +33,52 @@ assert.doesNotMatch(el("#dialog").innerHTML,/data-act="pick-dir" hidden/);
 await run('action({dataset:{act:"edit",id:"mine"}})');
 assert.match(el("#dialog").innerHTML,/编辑扩展/);
 assert.doesNotMatch(el("#dialog").innerHTML,/data-act="add-method"/);
+// Exercise form submission, persisted bindings and the payload used by native sync.
+ctx.FormData=class { constructor(form){return form.fields} };
+const manualForm=(values,targets)=>{
+ const fields=new URLSearchParams(values);
+ for(const rt of targets)fields.append("runtime",rt);
+ return {id:"manualMcpForm",fields};
+};
+function submitManual(values,targets){
+ events.submit({target:manualForm(values,targets),preventDefault(){}});
+}
+function rejectManual(values,targets,pattern){
+ const before=run("JSON.stringify(space())");
+ ctx.rejected=manualForm(values,targets);
+ assert.throws(()=>run("saveManualMcp(rejected)"),pattern);
+ assert.equal(run("JSON.stringify(space())"),before);
+}
+assert.match(addDialog,/name="command" required/);
+assert.match(addDialog,/name="url" type="url"/);
+assert.doesNotMatch(addDialog,/name="description"|name="type"|name="version"/);
+const local={transport:"stdio",key:"Filesystem",command:"node",args:"/path with spaces/fs.js\r\n--read-only"};
+submitManual(local,["workbuddy","codex"]);
+assert.equal(run('entry("mine").bindings[0].config.args[0]'),"/path with spaces/fs.js");
+assert.equal(run('space().entries.filter(e=>e.name==="Filesystem").length'),1);
+assert.deepEqual(JSON.parse(run('JSON.stringify(editsForNative(space()).edits)')).map(e=>[e.rt,e.config.command,e.config.args,e.portableInput]),[
+ ["workbuddy","node",["/path with spaces/fs.js","--read-only"],true],["codex","node",["/path with spaces/fs.js","--read-only"],true]
+]);
+rejectManual(local,["antigravity","codex"],/同名/);
+rejectManual({...local,key:"blank",command:" "},["codex"],/启动程序/);
+rejectManual({...local,key:"preset",command:"/resources/plugins/workbuddy-builtin/bin"},["codex"],/预制/);
+run('for(const id of ["deepseek","opencode","cline-desktop","claude-desktop","zcode"])detectedEnvironments.set(id,{id,status:"installed"})');
+const http={transport:"http",key:"remote-test",url:"https://example.test/mcp"};
+rejectManual(http,["claude-desktop"],/仅支持/);
+rejectManual(http,["zcode"],/目标环境/);
+rejectManual({...http,url:"file:///tmp/test"},["codex"],/HTTP/);
+rejectManual({...http,key:"bad name"},["deepseek"],/DeepSeek/);
+rejectManual(http,[],/目标环境/);
+run('inventoryReports=new Map([["codex",{status:"ready",format:"toml",excludedMcp:["reserved"]}]])');
+rejectManual({...http,key:"reserved"},["codex"],/保留/);
+const remoteHosts=["codex","opencode","deepseek","workbuddy","cline-desktop","antigravity"];
+submitManual(http,remoteHosts);
+const edits=JSON.parse(run('JSON.stringify(editsForNative(unpack(localStorage.getItem(key)).spaces.personal).edits)')).filter(e=>e.key===http.key);
+assert.deepEqual(edits.map(e=>e.config),[{url:http.url},{type:"remote",url:http.url},{transport:"streamable-http",url:http.url},{type:"streamableHttp",url:http.url},{type:"streamableHttp",url:http.url},{serverUrl:http.url}]);
+assert.ok(edits.every(e=>e.portableInput===false&&e.rev==="absent"));
+assert.equal(run('entrySummary(space().entries.find(e=>e.name==="remote-test"))'),"远程服务 · example.test");
+assert.equal(run('entrySummary(entry("mine"))'),"本地命令 · node");
+run('inventoryReports=null');
 const legacy=run('cleanSpace({runtimes:[{id:"cline",name:"Cline"},{id:"codex",name:"Codex CLI"},{id:"workbuddy",name:"WorkBuddy"}],entries:[{id:"one",name:"mixed",type:"MCP",bindings:["cline","codex","workbuddy"].map(runtime=>({runtime,enabled:true}))}]})');
 assert.deepEqual(Array.from(legacy.entries[0].bindings,b=>b.runtime),["workbuddy"]);
 assert.equal(run('desktopRuntime({id:"editor",name:"Editor",platform:"desktop",kind:"ide"})'),false);
