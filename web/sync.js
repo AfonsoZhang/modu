@@ -19,15 +19,19 @@ async function nativeRequest(route,body){
  const output=await r.json();if(!r.ok)throw Error(route==="detect"&&r.status===404?"请关闭旧版启动器，使用新版启动器重新打开 Modu。":output.error||"本机请求失败");if(output.scope!=="desktop"||!Array.isArray(output.runtimes)||!output.runtimes.every(r=>r.platform==="desktop"&&desktopRuntime(r)))throw Error("请关闭旧版启动器，使用本版启动器重新同步桌面应用。");return output;
 }
 let detectedEnvironments=null, detectionBusy=false, detectionError="", detectionTime="", detectionWarnings=[];
-let inventoryReports=null;
+let inventoryReports=null, legacyLauncher=false;
 function inventoryComplete(rt=""){
- if(!detectedEnvironments||!inventoryReports||detectionBusy||detectionError)return false;
+ if(!detectedEnvironments||!inventoryReports||legacyLauncher||detectionBusy||detectionError)return false;
  const complete=id=>{
    const report=inventoryReports.get(id);
    return !!report&&["ready","absent"].includes(report.status)&&report.issues.length===0;
  };
  if(rt)return complete(rt);
  return [...detectedEnvironments.values()].every(row=>row.status==="absent"||(foundEnvironment(row.id)&&complete(row.id)));
+}
+function canCountListed(count,rt=""){
+ if(detectionBusy||detectionError||!inventoryReports)return false;
+ return inventoryComplete(rt)||count>0;
 }
 function recordInventory(reports){
  inventoryReports=new Map(reports.map(r=>[r.id,r]));
@@ -84,7 +88,8 @@ async function detectEnvironments(){
    detectionWarnings=Array.isArray(result.warnings)?result.warnings:[];
    inventoryReports=null;
    let inventory=result.inventory;
-   if(!Array.isArray(inventory)){
+   legacyLauncher=!Array.isArray(inventory);
+   if(legacyLauncher){
      // Earlier launchers returned desktop detection and the extension catalog separately.
      // An empty preview reads the catalog without enabling distribution or applying changes.
      try{
@@ -98,8 +103,7 @@ async function detectEnvironments(){
      const workspace=structuredClone(space());
      settleNative(workspace,reports);
      db.spaces.personal=workspace;
-     // A legacy preview may cover MCP but omit registered user plugins.
-     if(Array.isArray(result.inventory))recordInventory(reports);
+     recordInventory(reports);
      const unavailable=listedEnvironments().filter(r=>!reports.some(report=>report.id===r.id&&["ready","absent"].includes(report.status)));
      if(unavailable.length)detectionWarnings.push("未读取到扩展配置："+unavailable.map(r=>r.name).join("、"));
      for(const report of reports)for(const issue of report.issues)detectionWarnings.push(report.name+" · "+issue);
@@ -157,7 +161,7 @@ function settleNative(s,reports,done=[],adopt=false){
      }
      if(!b){b={runtime:rt};e.bindings.push(b)}
      Object.assign(b,candidate);
-     if(row.enabledKnown===false)b.enabledKnown=false;else delete b.enabledKnown;
+     if(row.enabledKnown===false||(legacyLauncher&&row.type==="Plugin"&&row.enabledKnown===undefined))b.enabledKnown=false;else delete b.enabledKnown;
      b.native={key:row.key,rev:row.rev,base:nativeValue(b),format:report.format||""};
    }
    // A failed read cannot establish deletion. Retain the last known inventory.
