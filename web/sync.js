@@ -114,17 +114,34 @@ async function detectEnvironments(){
  }catch(err){inventoryReports=null;detectedEnvironments=null;detectionTime="";detectionWarnings=[];detectionError=err.message}
  finally{detectionBusy=false;updateDetectionView()}
 }
+// Keep the original imported JSON for backup and file writeback. Adapt it when planning a host write.
+function bulkSyncConfig(rt,config){
+ const url=config.url||config.serverUrl;
+ if(!url)return {config,portableInput:true};
+ const native=remoteDefinition(rt,url);
+ if(!native||typeof url!=="string"||config.command)return null;
+ const wireKeys=["url","serverUrl","transport","type"];
+ const shape=Object.keys(config).filter(k=>wireKeys.includes(k));
+ const same=shape.length===Object.keys(native).length&&shape.every(k=>native[k]===config[k]);
+ if(same)return {config,portableInput:false};
+ const common=shape.length===Object.keys(config).length&&!(config.url&&config.serverUrl);
+ const http=(!config.transport||config.transport==="streamable-http")&&(!config.type||["http","streamableHttp","remote"].includes(config.type));
+ return common&&http?{config:native,portableInput:false}:null;
+}
 function editsForNative(s){
  const edits=[],blocked=[];
  for(const e of s.entries)for(const b of e.bindings){
    if(e.type!=="MCP"||hostItem(e)||hostItem(b))continue;
    if(!b.enabled&&b.key)blocked.push([b.runtime,b.key]);
-   if(b.native&&nativeValue(b)!==b.native.base){
+   if(b.native){
+     if(nativeValue(b)===b.native.base)continue;
      if(b.key!==b.native.key||!isObject(b.config))throw Error(e.name+" 的原生 MCP 键名或配置已移除，请恢复原键名后同步。");
-     edits.push({rt:b.runtime,type:"MCP",key:b.native.key,rev:b.native.rev,enabled:b.enabled,config:b.config});
-   }else if(!b.native&&b.key&&b.config&&b.enabled){
-     edits.push({rt:b.runtime,type:"MCP",key:b.key,rev:"absent",enabled:true,config:b.config,portableInput:b.configFormat!=="native"});
-   }
+   }else if(!b.key||!b.config||!b.enabled)continue;
+   let input={config:b.config};
+   if(b.configFormat==="bulk")input=bulkSyncConfig(b.runtime,b.config);
+   else if(!b.native)input.portableInput=b.configFormat!=="native";
+   if(!input)throw Error(e.name+" 的配置与 "+rtName(b.runtime)+" 不兼容。");
+   edits.push({rt:b.runtime,type:"MCP",key:b.key,rev:b.native?.rev??"absent",enabled:b.enabled,...input});
  }
  return {edits,blocked};
 }
@@ -145,6 +162,10 @@ function settleNative(s,reports,done=[],adopt=false){
      let b=e?.bindings.find(i=>i.runtime===rt);
      const candidate={enabled:row.enabled,...(row.type==="MCP"?{key:row.key,config:row.config}:{path:row.path})};
      let differing=b&&nativeValue(b)!==nativeValue(candidate);
+     if(b?.configFormat==="bulk"&&differing&&b.config){
+       const input=bulkSyncConfig(rt,b.config);
+       if(input&&!input.portableInput&&nativeValue({...b,config:input.config})===nativeValue(candidate))differing=false;
+     }
      if(b&&!b.native&&row.type==="MCP"&&b.enabled===row.enabled&&b.config&&["open1","open2","toml","dsh"].includes(report.format)){
        const c=b.config;
        if(Object.keys(c).every(k=>["type","command","args"].includes(k))&&typeof c.command==="string"&&(!c.type||c.type==="stdio")){

@@ -267,21 +267,69 @@ function saveManualMcp(form){
  },"添加 MCP 服务 "+name);
  finish("已保存 "+name+"，可同步到所选环境。");
 }
+function fileImportPanel(hosts,target){
+ const targets=hosts.filter(r=>manualTarget(r.id));
+ const selected=targets.some(r=>r.id===target);
+ const checks=targets.map(r=>'<label><input type="checkbox" name="importTarget" value="'+esc(r.id)+'" '+(r.id===target?'checked':'')+'>'+rtIcon(r)+esc(r.name)+'</label>').join("");
+ return (targets.length?'<div class="field" role="group" aria-label="导入到运行环境"><span>导入到运行环境</span><div class="checks">'+
+   '<label><input type="checkbox" id="importAll" '+(selected&&targets.length===1?'checked':'')+'>全选</label>'+checks+'</div></div>':'')+
+   (targets.length&&window.showOpenFilePicker?'<label class="small"><input type="checkbox" id="linkImport" '+(selected?'':'disabled')+'> 保留原文件连接，供稍后预览并写回</label>'+
+     '<label class="field" id="writebackField" hidden>写回原文件时使用的环境<select id="writebackRt"></select></label>':'')+
+   '<button type="button" class="file-btn" data-act="pick-json">'+icon("file",22)+'<span><b>导入 JSON 文件</b><small>MCP 配置或 Modu 工作区备份</small></span></button>'+
+   '<button type="button" class="file-btn" data-act="pick-dir" '+(selected&&!usesPluginRegistry(target)?'':'hidden')+'>'+icon("folder",22)+'<span><b>扫描扩展目录</b><small>识别所选环境的用户插件清单</small></span></button>'+
+   '<p class="hint">MCP 配置先导入工作区，点击同步后写入宿主。备份按原有环境恢复，可能包含凭据。</p>'+
+   '<input hidden id="jsonFile" type="file" accept=".json,application/json"><input hidden id="dirFiles" type="file" webkitdirectory multiple>';
+}
+function importTargets(){
+ return Array.from(document.querySelectorAll('input[name="importTarget"]:checked'),input=>input.value);
+}
+function updateImportControls(source){
+ const inputs=Array.from(document.querySelectorAll('input[name="importTarget"]'));
+ const all=$("#importAll");
+ if(source===all)for(const input of inputs)input.checked=all.checked;
+ const chosen=inputs.filter(input=>input.checked).map(input=>input.value);
+ all.checked=chosen.length===inputs.length;all.indeterminate=chosen.length>0&&!all.checked;
+ $('[data-act="pick-dir"]').hidden=chosen.length!==1||usesPluginRegistry(chosen[0]);
+ const link=$("#linkImport");
+ if(link){
+   link.disabled=!chosen.length;
+   if(link.disabled)link.checked=false;
+   const select=$("#writebackRt"),previous=select.value;
+   select.innerHTML=runtimeOptions(chosen.map(id=>({id,name:rtName(id)})),previous);
+   $("#writebackField").hidden=!link.checked||chosen.length<2;
+ }
+ $("#error").textContent="";
+}
+async function chooseImportFile(){
+ const link=$("#linkImport");
+ if(!link?.checked){$("#jsonFile").click();return}
+ const targets=importTargets(),owner=targets.length===1?targets[0]:$("#writebackRt").value;
+ let handle;
+ try{
+   [handle]=await window.showOpenFilePicker({multiple:false,types:[{description:"JSON 配置",accept:{"application/json":[".json"]}}]});
+ }catch(err){
+   if(err.name==="AbortError")return;
+   if(err.name==="SecurityError"||err.name==="NotAllowedError"){
+     link.checked=false;updateImportControls(link);
+     throw Error("浏览器未允许保留文件连接。可再次点击「导入 JSON 文件」进行普通导入。");
+   }
+   throw err;
+ }
+ await importFile(await handle.getFile(),targets,{handle,owner});
+}
 function addModal(chosen=""){
  const hosts=managedEnvironments();
  if(!hosts.length){
-   modal("恢复工作区备份",environmentEmpty()+button("pick-json","选择备份文件","upload")+'<input hidden id="importRt" value=""><input hidden id="jsonFile" type="file" accept=".json,application/json">');
+   modal("恢复工作区备份",environmentEmpty()+button("pick-json","选择备份文件","upload")+'<input hidden id="jsonFile" type="file" accept=".json,application/json">');
    return;
  }
  const target=hosts.find(r=>r.id===(chosen||runtime))?.id||hosts[0].id;
  const method=(id,label,active)=>'<button type="button" id="method-'+id+'" class="tab'+(active?' current':'')+'" data-act="add-method" data-id="'+id+'" aria-pressed="'+active+'" aria-controls="panel-'+id+'">'+label+'</button>';
  modal("添加扩展",'<div class="tabrow" role="group" aria-label="添加方式">'+method("manual","手动配置 MCP",true)+method("file","从文件导入",false)+'</div>'+
   '<section id="panel-manual" aria-labelledby="method-manual">'+manualMcpForm(hosts,target)+'</section>'+
-  '<section id="panel-file" aria-labelledby="method-file" hidden>'+'<p class="hint">导入个人工作区，文件内容仅保存在此浏览器。含凭据的配置会随工作区备份一起导出。</p><label class="field">目标运行环境<select id="importRt">'+runtimeOptions(hosts,target)+'</select></label>'+
- '<button class="file-btn" data-act="pick-json">'+icon("file",22)+'<span><b>导入 JSON 文件</b><small>MCP 配置或 Modu 工作区备份</small></span></button>'+
- '<button class="file-btn" data-act="pick-dir" '+(usesPluginRegistry(target)?"hidden":"")+'>'+icon("folder",22)+'<span><b>扫描扩展目录</b><small>识别用户插件的 plugin.json 清单</small></span></button>'+
- (window.showOpenFilePicker?'<button class="file-btn" data-act="connect">'+icon("link",22)+'<span><b>连接本地 MCP 配置</b><small>导入后可预览变更并写回所选 JSON 文件</small></span></button>':"")+
- '<input hidden id="jsonFile" type="file" accept=".json,application/json"><input hidden id="dirFiles" type="file" webkitdirectory multiple></section>');
+  '<section id="panel-file" aria-labelledby="method-file" hidden>'+fileImportPanel(hosts,target)+'</section>');
+ const all=$("#importAll");
+ if(all)all.indeterminate=!all.checked&&manualTarget(target);
 }
 function setAddMethod(method){
  for(const id of ["manual","file"]){
@@ -294,20 +342,38 @@ function setAddMethod(method){
 }
 function parseJson(str){try{return JSON.parse(str.replace(/^\uFEFF/,""))}catch{throw Error("JSON 格式无效，请检查引号、逗号与括号。")}}
 let pendingRestore=null;
-async function importFile(file,rt,handle=null){
+async function importFile(file,targets,connection=null){
  if(!file)return;if(file.size>12*1024*1024)throw Error("文件过大，请选择小于 12 MB 的配置文件。");
  const rawText=await file.text(),data=parseJson(rawText);
  if(data?.format==="modu.workspace"){
- if(handle)throw Error("连接文件需使用含 mcpServers 的 JSON 配置。");if(data.version!==1)throw Error("不支持此备份版本。");
+ if(data.version!==1)throw Error("不支持此备份版本。");
  pendingRestore=cleanSpace(data.workspace);
  modal("恢复工作区备份",'<p class="modal-description">备份含 '+pendingRestore.entries.length+' 个扩展、'+pendingRestore.runtimes.length+' 个运行环境。恢复后将替换个人工作区中的 '+db.spaces.personal.entries.length+' 个扩展。</p><div class="modal-actions">'+button("close","取消","","ghost")+button("restore","替换并恢复","","primary")+'</div>');return;
  }
- if(!foundEnvironment(rt))throw Error("请先检测到目标桌面环境，再导入 MCP 配置。");
- const items=parseServers(data);
- change((s,d)=>{for(const item of items)mergeDetected(s,rt,item);d.active="personal"},"从 "+file.name+" 导入 "+items.length+" 个 MCP 服务","personal");
- if(handle)attachments.set(rt,{handle,rawText,name:file.name,keys:items.map(item=>item.key)});
- else attachments.delete(rt);
- resetFilters();page="catalog";runtime=rt;finish("已导入 "+items.length+" 个 MCP 服务");
+ if(!targets.length||targets.some(rt=>!manualTarget(rt)))throw Error("请选择至少一个支持 MCP 的已检测运行环境。");
+ if(connection&&!targets.includes(connection.owner))throw Error("请选择用于写回原文件的环境。");
+ const items=parseServers(data),imported=new Set();
+ const skipped=new Set(),ownKeys=[],updatedTargets=new Set();
+ change(s=>{
+   for(const rt of targets){
+     const reserved=inventoryReports?.get(rt)?.excludedMcp||[];
+     for(const item of items){
+       if(reserved.includes(item.key)){skipped.add(rtName(rt)+" · "+item.key+"（宿主保留）");continue}
+       if(targets.length>1&&!bulkSyncConfig(rt,item.config)){
+         skipped.add(rtName(rt)+" · "+item.key+"（远程配置不兼容）");continue;
+       }
+       mergeDetected(s,rt,item,targets.length>1?"bulk":null);
+       imported.add(item.key);updatedTargets.add(rt);
+       if(rt===connection?.owner)ownKeys.push(item.key);
+     }
+   }
+ },"从 "+file.name+" 导入 MCP 配置到 "+targets.map(rtName).join("、"),"personal");
+ for(const rt of updatedTargets)attachments.delete(rt);
+ if(connection&&(ownKeys.length||!items.length))attachments.set(connection.owner,{handle:connection.handle,rawText,name:file.name,keys:ownKeys,bulk:targets.length>1});
+ resetFilters();page="catalog";runtime=targets.length===1?targets[0]:"";
+ const summary="已导入 "+imported.size+" 个 MCP 服务，所选环境 "+targets.length+" 个";
+ finish(summary);
+ if(skipped.size)modal("导入结果",'<p>'+esc(summary)+'</p><h3>已跳过</h3><ul>'+[...skipped].map(label=>'<li>'+esc(label)+'</li>').join("")+'</ul>'+button("close","完成","","primary"));
 }
 async function scan(files,rt){
  if(!foundEnvironment(rt))throw Error("请先检测到目标桌面环境。");
@@ -337,10 +403,12 @@ function mcpModal(rt){
  '<button type="button" class="primary" data-act="download-mcp" data-id="'+esc(rt)+'">'+icon("download",16)+'下载 JSON</button></div>');}
 function writePlan(rt,a){
  const obj=parseJson(a.rawText),before=obj.mcpServers,current=mcpEntries(space(),rt),next=new Map(Object.entries(before));
- for(const k of a.keys)if(!hostMcp(before[k]))next.delete(k);
+ const reserved=new Set(inventoryReports?.get(rt)?.excludedMcp||[]);
+ for(const k of a.keys)if(!reserved.has(k)&&!hostMcp(before[k]))next.delete(k);
  for(const [k,v] of Object.entries(current)){
-   if(hostMcp(before[k]))continue;
-   next.set(k,v);
+   if(reserved.has(k)||hostMcp(before[k]))continue;
+   const mapped=a.bulk&&Object.hasOwn(before,k)&&isObject(before[k])?bulkSyncConfig(rt,before[k]):null;
+   next.set(k,mapped&&!mapped.portableInput&&nativeValue({config:mapped.config})===nativeValue({config:v})?before[k]:v);
  }
  const after=Object.fromEntries(next),added=[],changed=[],removed=[];
  for(const k of Object.keys(after)){if(!Object.hasOwn(before,k))added.push(k);else if(JSON.stringify(before[k])!==JSON.stringify(after[k]))changed.push(k)}
@@ -390,11 +458,8 @@ async function action(el){
  case "toggle":{const e=entry(id),bs=bindingsFor(e,rt);if(!bs.length||(e.type==="Plugin"&&bs.some(b=>b.native||b.path)))break;const next=!bs.every(b=>b.enabled);
  change(s=>{const x=s.entries.find(e=>e.id===id);for(const b of bindingsFor(x,rt))b.enabled=next},(next?"启用 ":"停用 ")+e.name+" · "+(rt?rtName(rt):"已检测到的关联环境"));
  render();if(dialog.open)details(id);else toast("已"+(next?"启用 ":"停用 ")+e.name);break}
- case "pick-json":$("#jsonFile").click();break;
+ case "pick-json":await chooseImportFile();break;
  case "pick-dir":$("#dirFiles").click();break;
- case "connect":{
- let handle;try{[handle]=await window.showOpenFilePicker({multiple:false,types:[{description:"JSON 配置",accept:{"application/json":[".json"]}}]})}catch(err){if(err.name==="AbortError")return;if(err.name==="SecurityError")throw Error("当前预览窗口无法连接文件。请在独立浏览器标签页中打开应用，或选择「导入 JSON 文件」。");throw err}
- await importFile(await handle.getFile(),$("#importRt").value,handle);break}
  case "restore":{const imported=pendingRestore;if(!imported)throw Error("请重新选择备份。");change((s,d)=>{d.spaces.personal=imported;d.active="personal"},"恢复工作区备份","personal");pendingRestore=null;attachments.clear();page="catalog";resetFilters();finish("工作区已恢复");break}
  case "export":exportModal();break;
  case "backup":download("modu-"+db.active+"-workspace.json",{format:"modu.workspace",version:1,workspace:space()});dialog.close();toast("已生成工作区备份");break;
@@ -410,11 +475,15 @@ document.addEventListener("change",async e=>{try{
  if(e.target.id==="manualTransport")switchManualTransport(e.target.form);
  if(e.target.id==="syncQuick"){localStorage.setItem("modu.quick-sync.v1",e.target.checked?"yes":"no");return}
  if(e.target.id==="syncShare"){await runSync(false,e.target.checked);return}
- if(e.target.id==="importRt")$('[data-act="pick-dir"]').hidden=usesPluginRegistry(e.target.value);
+ if(e.target.name==="importTarget"||["importAll","linkImport"].includes(e.target.id))updateImportControls(e.target);
  if(e.target.id==="runtimeFilter"){runtime=e.target.value;kind="";render()}
  if(e.target.id==="statusFilter"){status=e.target.value;render()}
- if(e.target.id==="jsonFile")await importFile(e.target.files[0],$("#importRt").value);
- if(e.target.id==="dirFiles"&&e.target.files.length)await scan(e.target.files,$("#importRt").value);
+ if(e.target.id==="jsonFile")await importFile(e.target.files[0],importTargets());
+ if(e.target.id==="dirFiles"&&e.target.files.length){
+   const targets=importTargets();
+   if(targets.length!==1)throw Error("请选择插件目录所属的一个运行环境。");
+   await scan(e.target.files,targets[0]);
+ }
  }catch(err){problem(err)}finally{if(e.target.type==="file")e.target.value=""}});
 document.addEventListener("submit",e=>{
  e.preventDefault();const form=e.target;

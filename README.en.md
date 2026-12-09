@@ -20,6 +20,8 @@ Opening Modu through the local launcher starts a read-only scan. Open the enviro
 
 The catalog includes user-installed host plugins and individually configured MCP services. Skills, hooks and commands packaged inside a plugin follow that plugin. Preinstalled entries and standalone Skills are excluded from discovery and sync.
 
+A JSON import can target one, several, or all available runtimes. To keep the file available for writeback in a supported browser, enable the file connection and select which runtime supplies its configuration. Preview and confirm writeback in that runtime’s MCP export dialog. Workspace backups restore their original bindings.
+
 ## Sync
 
 Startup and refresh load user extensions into the catalog in memory, preserving pending edits. Select **同步所有运行环境** to reconcile or distribute changes. Each extension can have a different state in each runtime. Preview the proposed changes before applying them. Enable the one-click option to apply conflict-free changes on the next sync.

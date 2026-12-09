@@ -36,6 +36,8 @@ macOS 或 Linux 如使用 `python3`，将命令中的 `python` 换成 `python3`�
 
 同名冲突会逐项显示。若预览后文件被其他程序修改，Modu 会提示重新核对。现有 Agent 会话是否需要重新加载取决于其运行环境。
 
+从文件导入 MCP 时，可勾选一个、多个或全部可用环境。选择一次 JSON 即可导入。需要稍后修改原文件时，勾选「保留原文件连接」，并在多选时指定写回使用的环境。导入后的写回需在该环境的「导出 MCP 清单」中预览并确认。工作区备份按原有环境恢复。
+
 ## 桌面应用
 
 产品图标取自桌面应用的安装包、[Cline 的官方图标](https://github.com/cline/cline/blob/main/docs/assets/cline-icon-dark.svg)及 [OpenCode 品牌素材](https://opencode.ai/brand)。图标及商标归各自权利人所有。
