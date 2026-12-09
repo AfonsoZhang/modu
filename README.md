@@ -48,7 +48,7 @@ macOS 或 Linux 如使用 `python3`，将命令中的 `python` 换成 `python3`�
 | OpenCode Desktop、Antigravity App | 用户 MCP 和受支持的插件清单 |
 | DeepSeek Harness Desktop | 通过官方 MCP Manager 注册的 Modu 服务 |
 | Claude Desktop、Cline Desktop | 用户 MCP |
-| ZCode | 仅检测桌面环境 |
+| ZCode | 用户级 MCP 服务。原生配置为空时，读取桌面端实际使用的共享 MCP 清单。 |
 
 同步范围限于独立桌面 Agent，排除所有 IDE，包括自带 Agent 的 Cursor、Kiro 和 Windsurf。
 

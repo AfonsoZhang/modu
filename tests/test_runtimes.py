@@ -66,6 +66,56 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(before-{installed},set(self.home.rglob("*")))
         self.assertEqual(self.manager.inspect()["cline-desktop"]["status"],"absent")
 
+    def test_claude_profile_migration_and_packaged_localappdata(self):
+        virtual = self.home/"sandbox-local"
+        with patch.object(m.sys, "platform", "win32"):
+            spec = m.locations(self.home, {"LOCALAPPDATA": str(virtual)})["claude-desktop"]
+        filename = "claude_desktop_config.json"
+        classic = spec["config"]
+        self.write(classic, '{"mcpServers":{"old":{"command":"fixture"}}}')
+        manager = m.Manager({"claude-desktop":spec})
+        self.assertEqual(manager.inspect()["claude-desktop"]["file"],str(classic))
+        packaged = self.home/"AppData"/"Local"/"Packages"/"claude_pzs8sxrjxfjjc"/"LocalCache"/"Roaming"/"Claude"/filename
+        self.write(packaged,'{"mcpServers":{}}')
+        preview = manager.plan([{"type":"MCP","rt":"claude-desktop","key":"new","config":{"command":"fixture"},
+                                 "rev":"absent","enabled":True}],False)
+        migrated = self.home/"AppData"/"Local"/"Claude-Data"/"claude_pzs8sxrjxfjjc"/filename
+        self.write(migrated,'{"mcpServers":{"current":{"command":"fixture"}}}')
+        self.assertTrue(manager.apply(preview["token"])["issues"])
+        report = manager.inspect()["claude-desktop"]
+        self.assertEqual(report["file"],str(migrated))
+        self.assertEqual([r["key"] for r in report["rows"]],["current"])
+        self.assertEqual(packaged.read_text(),'{"mcpServers":{}}')
+
+    def test_zcode_user_settings_and_shared_precedence(self):
+        self.install("zcode")
+        spec = self.specs["zcode"]
+        cfg, shared = spec["config"], spec["fallback"]
+        self.write(cfg,'{"keep":2,"mcp":{"servers":{}}}')
+        edit = {"rt":"zcode","type":"MCP","key":"remote","config":{"type":"http","url":"https://example.test/mcp"},
+                "rev":"absent","enabled":True}
+        plan = self.manager.plan([edit], False)
+        self.assertEqual(len(plan["actions"]),1)
+        original = '{"mcpServers":{"shared":{"command":"demo"},"preset":{"isBuiltin":true,"command":"host"}}}'
+        self.write(shared,original)
+        self.assertTrue(self.manager.apply(plan["token"])["issues"])
+        row = self.manager.inspect()["zcode"]
+        self.assertEqual(row["file"],str(shared))
+        self.assertTrue(row["readOnly"])
+        self.assertEqual([r["key"] for r in row["rows"]],["shared"])
+        self.assertFalse(self.manager.plan([edit],False)["actions"])
+        self.assertEqual(shared.read_text(),original)
+        self.write(cfg,'{"keep":2,"mcp":{"servers":{"off":{"enabled":false,"command":"fixture"}}}}')
+        report = self.manager.inspect()["zcode"]
+        self.assertNotIn("readOnly",report)
+        self.assertEqual([(r["key"],r["enabled"]) for r in report["rows"]],[("off",False)])
+        result = self.manager.apply(self.manager.plan([edit],False)["token"])
+        self.assertFalse(result["issues"])
+        doc = json.loads(cfg.read_text())
+        self.assertEqual(doc["keep"],2)
+        self.assertEqual(doc["mcp"]["servers"]["remote"],{**edit["config"],"enabled":True})
+        self.assertEqual(shared.read_text(),original)
+
     def test_registered_user_plugins_and_host_defaults(self):
         self.install("codex","workbuddy")
         codex=self.specs["codex"];work=self.specs["workbuddy"]["root"];root=work/"plugins"

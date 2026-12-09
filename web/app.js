@@ -77,7 +77,7 @@ const states={on:"已启用",mixed:"部分启用",off:"已停用"};
 function toggleHtml(e,bs,rt=""){
  if(e.type==="Plugin"&&bs.some(b=>b.native||b.path)){
    const label={on:"已启用",off:"已停用",mixed:"部分启用",unknown:"启用状态待确认"}[stateOf(bs)];
-   return '<span class="small" title="在运行环境的官方插件管理器中调整">'+label+' · 只读</span>';
+   return '<span class="small" title="请打开对应桌面应用的插件管理器，安装或调整启用状态">'+label+' · 在宿主中管理</span>';
  }
  const state=stateOf(bs),next=state==="on"?"停用":"启用";
  return '<button class="toggle-group '+state+'" data-act="toggle" data-id="'+esc(e.id)+'" data-rt="'+esc(rt)+'" aria-label="'+esc(next+" "+e.name+(rt?" · "+rtName(rt):"（已检测到的关联环境）"))+'" aria-pressed="'+({on:"true",off:"false",mixed:"mixed"}[state])+'"><span class="toggle"></span>'+states[state]+'</button>';
@@ -138,7 +138,7 @@ function runtimesPage(){
    if(!s.runtimes.some(item=>item.id===r.id))return '<article class="runtime-card"><h3>'+rtIcon(r)+esc(r.name)+'</h3>'+environmentStatus(r.id)+'</article>';
    return '<article class="runtime-card"><h3>'+rtIcon(r)+esc(r.name)+'</h3>'+environmentStatus(r.id)+source+(canCountListed(ext.length,r.id)?'<p>'+(inventoryComplete(r.id)?'':'已列出 ')+ext.length+' 个扩展 · '+on.length+' 个已启用</p>':'<p>扩展数待确认</p>')+'<div class="buttons">'+
      button("scope","查看扩展","grid","outline",r.id)+button("add","添加扩展","plus","ghost",r.id)+
-     (r.id==="zcode"?"":button("mcp-export","导出 MCP 清单","file","ghost",r.id))+'</div></article>';
+     button("mcp-export","导出 MCP 清单","file","ghost",r.id)+'</div></article>';
  });
  return heading("运行环境","查看独立桌面 Agent 的本机检测结果和扩展。",'<div class="buttons">'+button("sync-all","同步所有运行环境","sync","primary")+'</div>')+environmentStrip()+(cards.length?'<div class="runtime-grid">'+cards.join("")+'</div>':environmentEmpty());
 }
@@ -188,15 +188,32 @@ function details(id){
 }
 function configModal(id,rt){const e=entry(id),b=e.bindings.find(b=>b.runtime===rt);
  modal("MCP 服务配置",'<p class="hint">'+esc(e.name)+' · '+esc(rtName(rt))+'</p><form id="configForm" data-id="'+esc(id)+'" data-rt="'+esc(rt)+'"><label class="field">服务键名<input name="key" required value="'+esc(b.key||e.name)+'"></label><label class="field">服务配置（JSON）<textarea name="json" rows="7" required spellcheck="false" placeholder=\'{"command": "…", "args": []}\'>'+esc(b.config?JSON.stringify(b.config,null,2):"")+'</textarea></label><p class="hint">配置保存在此浏览器。含凭据的字段也会包含在导出文件中。</p><div class="modal-actions">'+(b.config?'<button type="button" class="ghost danger push-left" data-act="detach" data-id="'+esc(id)+'" data-rt="'+esc(rt)+'">移除配置</button>':"")+button("detail","返回","","ghost",id)+'<button type="submit" class="primary">保存配置</button></div></form>')}
-function usesPluginRegistry(rt){return rt==="codex"||rt==="workbuddy"}
-function manualTarget(rt){
+function supportsDirectoryScan(rt){
+ return ["antigravity","opencode"].includes(rt)||!DEFAULT_RUNTIMES.some(r=>r.id===rt);
+}
+function targetUnavailable(rt){
+ if(!foundEnvironment(rt))return "未检测到";
  const report=inventoryReports?.get(rt);
- return foundEnvironment(rt)&&rt!=="zcode"&&(!report||(report.status==="ready"&&!!report.format));
+ if(!report)return "尚未读取扩展配置";
+ if(report.readOnly)return report.readOnly;
+ if(rt==="zcode"&&report.status==="ready"&&!report.file&&!report.format)return "请重启新版启动器以读取用户 MCP 配置";
+ if(report.status==="absent")return "尚未定位到桌面配置";
+ if(report.status!=="ready"||!report.format)return "启动器未能读取 MCP 配置";
+ return "";
+}
+function manualTarget(rt){return !targetUnavailable(rt)}
+function targetChecks(hosts,target,name,manual=false){
+ return hosts.map(r=>{
+   const reason=targetUnavailable(r.id);
+   const detail=reason||((manual&&!remoteDefinition(r.id,""))?"仅本地命令":"");
+   return '<label><input type="checkbox" name="'+name+'" value="'+esc(r.id)+'" '+(reason?'disabled':r.id===target?'checked':'')+'>'+rtIcon(r)+esc(r.name)+(detail?'（'+esc(detail)+'）':'')+'</label>';
+ }).join("");
 }
 function remoteDefinition(rt,url){
  switch(rt){
  case "codex":return {url};
  case "opencode":return {type:"remote",url};
+ case "zcode":return {type:"http",url};
  case "deepseek":return {transport:"streamable-http",url};
  case "antigravity":return {serverUrl:url};
  case "cline-desktop":case "workbuddy":return {type:"streamableHttp",url};
@@ -205,8 +222,8 @@ function remoteDefinition(rt,url){
 }
 function manualMcpForm(hosts,target){
  const targets=hosts.filter(r=>manualTarget(r.id));
- if(!targets.length)return '<p class="hint">当前检测结果中没有可写入 MCP 配置的环境。请先打开目标桌面应用，再重新检测。</p>';
- const checks=targets.map(r=>'<label><input type="checkbox" name="runtime" value="'+esc(r.id)+'" '+(r.id===target?'checked ':'')+'>'+rtIcon(r)+esc(r.name)+(remoteDefinition(r.id,"")?'':'（仅本地命令）')+'</label>').join("");
+ const checks=targetChecks(hosts,target,"runtime",true);
+ if(!targets.length)return '<div class="field">已检测到的运行环境<div class="checks">'+checks+'</div></div><p class="hint">当前没有可写入 MCP 配置的环境。</p>';
  const remoteOption=targets.some(r=>remoteDefinition(r.id,""))?'<option value="http">远程地址（Streamable HTTP）</option>':'';
  return '<form id="manualMcpForm"><label class="field">MCP 服务名<input name="key" maxlength="150" required autocomplete="off" placeholder="例如 filesystem"></label>'+
   '<label class="field">连接方式<select name="transport" id="manualTransport"><option value="stdio">本地命令（stdio）</option>'+remoteOption+'</select></label>'+
@@ -221,7 +238,7 @@ function switchManualTransport(form){
  $("#manualLocal").hidden=remote;$("#manualRemote").hidden=!remote;
  form.elements.command.disabled=remote;form.elements.args.disabled=remote;
  form.elements.url.disabled=!remote;form.elements.url.required=remote;
- for(const input of form.querySelectorAll('input[name="runtime"]'))input.disabled=remote&&!remoteDefinition(input.value,"");
+ for(const input of form.querySelectorAll('input[name="runtime"]'))input.disabled=!manualTarget(input.value)||(remote&&!remoteDefinition(input.value,""));
  $("#error").textContent="";
 }
 function saveManualMcp(form){
@@ -270,26 +287,26 @@ function saveManualMcp(form){
 function fileImportPanel(hosts,target){
  const targets=hosts.filter(r=>manualTarget(r.id));
  const selected=targets.some(r=>r.id===target);
- const checks=targets.map(r=>'<label><input type="checkbox" name="importTarget" value="'+esc(r.id)+'" '+(r.id===target?'checked':'')+'>'+rtIcon(r)+esc(r.name)+'</label>').join("");
- return (targets.length?'<div class="field" role="group" aria-label="导入到运行环境"><span>导入到运行环境</span><div class="checks">'+
-   '<label><input type="checkbox" id="importAll" '+(selected&&targets.length===1?'checked':'')+'>全选</label>'+checks+'</div></div>':'')+
+ const checks=targetChecks(hosts,target,"importTarget");
+ return '<div class="field" role="group" aria-label="导入到运行环境"><span>导入到运行环境</span><div class="checks">'+
+   '<label><input type="checkbox" id="importAll" '+(!targets.length?'disabled':selected&&targets.length===1?'checked':'')+'>全选</label>'+checks+'</div></div>'+
    (targets.length&&window.showOpenFilePicker?'<label class="small"><input type="checkbox" id="linkImport" '+(selected?'':'disabled')+'> 保留原文件连接，供稍后预览并写回</label>'+
      '<label class="field" id="writebackField" hidden>写回原文件时使用的环境<select id="writebackRt"></select></label>':'')+
    '<button type="button" class="file-btn" data-act="pick-json">'+icon("file",22)+'<span><b>导入 JSON 文件</b><small>MCP 配置或 Modu 工作区备份</small></span></button>'+
-   '<button type="button" class="file-btn" data-act="pick-dir" '+(selected&&!usesPluginRegistry(target)?'':'hidden')+'>'+icon("folder",22)+'<span><b>扫描扩展目录</b><small>识别所选环境的用户插件清单</small></span></button>'+
+   '<button type="button" class="file-btn" data-act="pick-dir" '+(selected&&supportsDirectoryScan(target)?'':'hidden')+'>'+icon("folder",22)+'<span><b>扫描扩展目录</b><small>识别所选环境的用户插件清单</small></span></button>'+
    '<p class="hint">MCP 配置先导入工作区，点击同步后写入宿主。备份按原有环境恢复，可能包含凭据。</p>'+
    '<input hidden id="jsonFile" type="file" accept=".json,application/json"><input hidden id="dirFiles" type="file" webkitdirectory multiple>';
 }
 function importTargets(){
- return Array.from(document.querySelectorAll('input[name="importTarget"]:checked'),input=>input.value);
+ return Array.from(document.querySelectorAll('input[name="importTarget"]:checked')).filter(input=>!input.disabled).map(input=>input.value);
 }
 function updateImportControls(source){
- const inputs=Array.from(document.querySelectorAll('input[name="importTarget"]'));
+ const inputs=Array.from(document.querySelectorAll('input[name="importTarget"]')).filter(input=>!input.disabled);
  const all=$("#importAll");
  if(source===all)for(const input of inputs)input.checked=all.checked;
  const chosen=inputs.filter(input=>input.checked).map(input=>input.value);
- all.checked=chosen.length===inputs.length;all.indeterminate=chosen.length>0&&!all.checked;
- $('[data-act="pick-dir"]').hidden=chosen.length!==1||usesPluginRegistry(chosen[0]);
+ all.checked=inputs.length>0&&chosen.length===inputs.length;all.indeterminate=chosen.length>0&&!all.checked;
+ $('[data-act="pick-dir"]').hidden=chosen.length!==1||!supportsDirectoryScan(chosen[0]);
  const link=$("#linkImport");
  if(link){
    link.disabled=!chosen.length;
@@ -318,7 +335,7 @@ async function chooseImportFile(){
  await importFile(await handle.getFile(),targets,{handle,owner});
 }
 function addModal(chosen=""){
- const hosts=managedEnvironments();
+ const hosts=listedEnvironments();
  if(!hosts.length){
    modal("恢复工作区备份",environmentEmpty()+button("pick-json","选择备份文件","upload")+'<input hidden id="jsonFile" type="file" accept=".json,application/json">');
    return;
@@ -359,17 +376,18 @@ async function importFile(file,targets,connection=null){
      const reserved=inventoryReports?.get(rt)?.excludedMcp||[];
      for(const item of items){
        if(reserved.includes(item.key)){skipped.add(rtName(rt)+" · "+item.key+"（宿主保留）");continue}
-       if(targets.length>1&&!bulkSyncConfig(rt,item.config)){
+       const adapted=targets.length>1||rt==="zcode"?bulkSyncConfig(rt,item.config):null;
+       if(targets.length>1&&!adapted){
          skipped.add(rtName(rt)+" · "+item.key+"（远程配置不兼容）");continue;
        }
-       mergeDetected(s,rt,item,targets.length>1?"bulk":null);
+       mergeDetected(s,rt,item,adapted?"bulk":null);
        imported.add(item.key);updatedTargets.add(rt);
        if(rt===connection?.owner)ownKeys.push(item.key);
      }
    }
  },"从 "+file.name+" 导入 MCP 配置到 "+targets.map(rtName).join("、"),"personal");
  for(const rt of updatedTargets)attachments.delete(rt);
- if(connection&&(ownKeys.length||!items.length))attachments.set(connection.owner,{handle:connection.handle,rawText,name:file.name,keys:ownKeys,bulk:targets.length>1});
+ if(connection&&(ownKeys.length||!items.length))attachments.set(connection.owner,{handle:connection.handle,rawText,name:file.name,keys:ownKeys,bulk:targets.length>1||connection.owner==="zcode"});
  resetFilters();page="catalog";runtime=targets.length===1?targets[0]:"";
  const summary="已导入 "+imported.size+" 个 MCP 服务，所选环境 "+targets.length+" 个";
  finish(summary);
@@ -377,7 +395,7 @@ async function importFile(file,targets,connection=null){
 }
 async function scan(files,rt){
  if(!foundEnvironment(rt))throw Error("请先检测到目标桌面环境。");
- if(usesPluginRegistry(rt))throw Error("该环境通过宿主安装记录识别用户插件。请点击「重新检测」。");
+ if(!supportsDirectoryScan(rt))throw Error("该环境不支持目录扫描。请通过宿主安装扩展后重新检测。");
  const items=[];
  for(const file of files){
    const path=file.webkitRelativePath||file.name;

@@ -18,7 +18,7 @@ const runtimeGuides = {
  antigravity:["插件清单 · MCP 服务","https://antigravity.google/docs/customization-discovery/"],
  "claude-desktop":["MCP","https://modelcontextprotocol.io/docs/develop/connect-local-servers"],
  "cline-desktop":["MCP","https://docs.cline.bot/getting-started/installing-cline"],
- zcode:["仅检测桌面环境","https://zcode.z.ai/"],
+ zcode:["用户级 MCP 服务","https://zcode.z.ai/cn/docs/mcp-services"],
  deepseek:["MCP 服务（官方 MCP Manager）","https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/mcp/mcp-manager"]
 };
 const defaultArt = {MCP:["box","mint"],Plugin:["puzzle","blue"]};

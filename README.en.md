@@ -36,7 +36,7 @@ To register another compatible runtime, copy `modu-runtimes.example.json` to `mo
 | OpenCode Desktop, Antigravity App | MCP and supported plugin manifests |
 | DeepSeek Harness Desktop | MCP services registered through the official MCP Manager |
 | Claude Desktop, Cline Desktop | MCP |
-| ZCode | Desktop detection only |
+| ZCode | User MCP servers. An active shared fallback is inventoried read-only. |
 
 The catalog covers standalone desktop agents. All IDEs, including Cursor, Kiro and Windsurf, are excluded. Desktop profiles or application data establish discovery. Installing an IDE extension or CLI alone cannot activate an adapter. Some desktop apps share user settings with their CLI. Custom adapters require the `platform` field set to `desktop` and `kind` set to `standalone-agent`. When upgrading, Modu migrates unambiguous plugin and MCP desktop bindings and rediscovers shared desktop/CLI bindings. The previous browser workspace is retained under its original storage key.
 

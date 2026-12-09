@@ -179,7 +179,8 @@ def locations(home, overrides=None):
     add("antigravity", ag, ag/"mcp_config.json", "json", {"plugins":ag/"plugins"},
         [home/".gemini"/"antigravity"])
     zcode = home/".zcode"
-    add("zcode", zcode, None, None, {}, [appdata/"ZCode"])
+    add("zcode", zcode, zcode/"cli"/"config.json", "zcode", {}, [appdata/"ZCode"])
+    specs["zcode"]["fallback"] = home/".agents"/"mcp.json"
     dsh = Path(env.get("DSH_HOME") or home/".dsh")
     desktop = dsh/"profiles"/"desktop"
     add("deepseek", dsh, desktop/"cordis.patch.yml", "dsh", {}, [desktop/"package.json"])
@@ -189,6 +190,13 @@ def locations(home, overrides=None):
     claude = appdata/"Claude"
     cfg = claude/"claude_desktop_config.json"
     add("claude-desktop", claude, cfg, "json", {}, [cfg, claude/"Preferences"])
+    if sys.platform == "win32":
+        # A packaged caller can see a virtualized LOCALAPPDATA. Claude keeps its profile outside it.
+        local_roots = list(dict.fromkeys([data, home/"AppData"/"Local"]))
+        families = ("claude_pzs8sxrjxfjjc", "anthropicpbc.claude_fnn82j28hfe8t")
+        profiles = [root/"Claude-Data"/family for root in local_roots for family in families]
+        profiles.extend(root/"Packages"/family/"LocalCache"/"Roaming"/"Claude" for root in local_roots for family in families)
+        specs["claude-desktop"]["profiles"] = [*profiles, claude]
     names = {"codex":"Codex", "opencode":"OpenCode", "workbuddy":"WorkBuddy", "zcode":"ZCode",
              "deepseek":"DeepSeek Harness", "cline-desktop":"Cline", "claude-desktop":"Claude"}
     for rt, name in names.items():
@@ -234,6 +242,16 @@ def first_marker(paths, files_only=False):
         if stat.S_ISREG(mode) or (not files_only and stat.S_ISDIR(mode)):
             return str(path), limited
     return None, limited
+
+def active_spec(spec):
+    """Resolve moved Claude profiles again on refresh, without creating directories."""
+    for root in spec.get("profiles", ()):
+        cfg = root/"claude_desktop_config.json"
+        markers = [cfg, root/"Preferences"]
+        found, limited = first_marker(markers, files_only=True)
+        if found or limited:
+            return {**spec, "root":root, "config":cfg, "markers":markers}
+    return spec
 
 def profile_marker(spec):
     return first_marker(spec.get("markers",[spec["root"],spec["config"]]))
@@ -348,7 +366,9 @@ def load_config(spec):
     doc = tomllib.loads(raw) if fmt=="toml" else parse_json(raw or "{}")
     if not isinstance(doc, dict):
         raise ValueError("配置根节点必须为对象")
-    if fmt=="open":
+    if fmt=="zcode":
+        prefix = ["mcp","servers"]
+    elif fmt=="open":
         block = doc.get("mcp", {})
         if not isinstance(block, dict):
             raise ValueError("无法识别 MCP 配置结构")
@@ -362,10 +382,15 @@ def load_config(spec):
         servers = servers.get(part,{})
         if not isinstance(servers,dict):
             raise ValueError("MCP 服务列表必须为对象")
+    if fmt=="zcode" and not servers:
+        fallback = spec["fallback"]
+        shared = load_config({"config":fallback, "format":"json"})
+        if shared["servers"]:
+            return {**shared, "fmt":fmt, "readOnly":"当前使用共享 MCP 配置，请在 ZCode 设置中迁移到用户配置后再写入。", "source":str(fallback)}
     return {"raw":raw,"doc":doc,"fmt":fmt,"prefix":prefix,"servers":servers,"sig":digest(data),"bom":data.startswith(b"\xef\xbb\xbf")}
 
 def state_field(fmt):
-    return {"toml":"enabled","open1":"enabled","open2":"disabled","disabled-json":"disabled","dsh":"disabled"}.get(fmt)
+    return {"toml":"enabled","open1":"enabled","zcode":"enabled","open2":"disabled","disabled-json":"disabled","dsh":"disabled"}.get(fmt)
 
 def mcp_row(key, value, fmt):
     conf = copy.deepcopy(value)
@@ -531,6 +556,7 @@ class Manager:
                 warnings.append("未能读取 Windows 开始菜单，已检查常见安装和配置目录。")
         reports = []
         for rt,spec in self.specs.items():
+            spec = active_spec(spec)
             profile, profile_limited = profile_marker(spec)
             application, app_limited = first_marker(spec.get("app_paths",()), files_only=True)
             app_id = WINDOWS_APP_IDS.get(rt)
@@ -545,6 +571,7 @@ class Manager:
     def inspect(self):
         result={}
         for rt,s in self.specs.items():
+            s = active_spec(s)
             record={"id":rt,"platform":"desktop","kind":"standalone-agent","name":s.get("name",NAMES.get(rt,rt)),"rows":[],"status":"ready","issues":[]}
             result[rt]=record
             marker, limited = profile_marker(s)
@@ -559,7 +586,11 @@ class Manager:
                     record["excludedMcp"].extend(cfg.get("reserved",()))
                     record["excludedMcp"].extend(s.get("builtin_mcp",set())-cfg["servers"].keys())
                     rows=[mcp_row(k,v,cfg["fmt"]) for k,v in cfg["servers"].items() if isinstance(v,dict) and k not in record["excludedMcp"]]
-                    record.update(cfg=cfg,format=cfg["fmt"])
+                    record["format"] = cfg["fmt"]
+                    if "readOnly" in cfg:
+                        record.update(readOnly=cfg["readOnly"],file=cfg["source"])
+                    else:
+                        record["cfg"] = {**cfg, "path":s["config"]}
                     record["rows"].extend(rows)
                 except (ValueError,OSError,TypeError) as err:
                     record["issues"].append("MCP 配置："+str(err))
@@ -617,7 +648,7 @@ class Manager:
             if (old["rev"] if old else MISSING)!=e.get("rev"):
                 issues.append({"rt":rt,"key":key,"text":"本机与工作区同时发生变化"});continue
             if "cfg" not in r:
-                issues.append({"rt":rt,"key":key,"text":"此配置仅支持读取"});continue
+                issues.append({"rt":rt,"key":key,"text":r.get("readOnly","此配置仅支持读取")});continue
             if not old and not e["enabled"]:continue
             add(rt,kind,key,e,old,"更新" if old and old["enabled"]==e["enabled"] else "启用" if e["enabled"] else "停用")
         if share:
@@ -648,9 +679,12 @@ class Manager:
         return {"token":token,"runtimes":public,"actions":[{k:o[k] for k in ("rt","type","key","verb")} for o in ops],"issues":issues}
 
     def write_mcp(self,rt,before,ops):
-        path=self.specs[rt]["config"]
+        spec=active_spec(self.specs[rt])
+        path=spec["config"]
+        if path!=before["path"]:raise ValueError("桌面应用配置位置已变化，请重新同步")
         if path.is_symlink():raise ValueError("目标是符号链接，请直接连接实际文件")
-        current=load_config(self.specs[rt])
+        current=load_config(spec)
+        if "readOnly" in current:raise ValueError(current["readOnly"])
         if current["sig"]!=before["sig"]:raise ValueError("预览后原配置已变更，请重新同步")
         raw=current["raw"] or ("" if before["fmt"]=="toml" else "{}")
         expected=copy.deepcopy(current["doc"])
@@ -677,7 +711,9 @@ class Manager:
                 f.write((b"\xef\xbb\xbf" if before["bom"] else b"")+raw.encode())
                 f.flush();os.fsync(f.fileno())
             if path.exists():os.chmod(temp,stat.S_IMODE(path.stat().st_mode))
-            if load_config(self.specs[rt])["sig"]!=before["sig"]:raise ValueError("写回前原配置发生变化")
+            latest=load_config(spec)
+            if active_spec(self.specs[rt])["config"]!=path or "readOnly" in latest or latest["sig"]!=before["sig"]:
+                raise ValueError("写回前原配置发生变化")
             os.replace(temp,path)
         finally:
             Path(temp).unlink(missing_ok=True)
