@@ -1,6 +1,6 @@
 # Modu
 
-Modu manages extensions for standalone desktop agents. Inspect user-level configuration in one workspace and distribute compatible MCP servers and complete Skill packages. Runtime cards link to publisher documentation or the official extension. The interface is in Simplified Chinese.
+Modu manages extensions for standalone desktop agents. Inspect host plugins and independently configured MCP servers in one workspace and sync compatible MCP configurations. Runtime cards link to publisher documentation or the official extension. The interface is in Simplified Chinese.
 
 [中文说明](README.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
 
@@ -18,29 +18,29 @@ On Windows you can also double-click `Start-Modu.cmd`. Keep the terminal open wh
 
 Opening Modu through the local launcher starts a read-only scan. Open the environment view to see matched app locations, desktop registrations and profile paths. A profile on its own is labeled separately because it may outlive an installation. The sidebar, environment cards, and extension selectors show only detected apps or desktop profiles, with their product icons. Refresh after installing another app. The standalone HTML can import or export a workspace backup. Open it through the launcher to see detected hosts and their extensions. Existing personal workspace data is preserved on upgrade.
 
-Modu checks host-managed Skill directories and WorkBuddy's provenance index. Same-name copies with matching SKILL.md contents are excluded from the catalog and distribution plans, including copies in shared directories. Visibility in a shared directory alone does not establish who installed a Skill.
+The catalog includes user-installed host plugins and individually configured MCP services. Skills, hooks and commands packaged inside a plugin follow that plugin. Preinstalled entries and standalone Skills are excluded from discovery and sync.
 
 ## Sync
 
 Startup and refresh load user extensions into the catalog in memory, preserving pending edits. Select **同步所有运行环境** to reconcile or distribute changes. Each extension can have a different state in each runtime. Preview the proposed changes before applying them. Enable the one-click option to apply conflict-free changes on the next sync.
 
-MCP distribution supports compatible stdio commands and arguments. Skill distribution copies the definition, scripts and resources into missing destinations. The sync report identifies incompatible definitions and conflicts. Plugin and Hook manifests are inventory-only.
+MCP distribution supports compatible stdio commands and arguments. The sync report identifies incompatible definitions and conflicts. Host plugins are inventory-only.
 
 To register another compatible runtime, copy `modu-runtimes.example.json` to `modu-runtimes.json`, edit the local paths and restart the launcher. The supported configuration shapes are `mcpServers` JSON/JSONC, `mcp_servers` TOML and OpenCode MCP JSON/JSONC.
 
 | Desktop application | Managed user extensions |
 | --- | --- |
-| Codex Desktop, WorkBuddy | MCP, Skills and registered user plugins. Plugin state is managed in the host app. |
-| OpenCode Desktop, Antigravity App | MCP, Skills and supported extension manifests |
-| DeepSeek Harness Desktop | Skills and MCP services registered through the official MCP Manager |
+| Codex Desktop, WorkBuddy | MCP and registered user plugins. Plugin state is managed in the host app. |
+| OpenCode Desktop, Antigravity App | MCP and supported plugin manifests |
+| DeepSeek Harness Desktop | MCP services registered through the official MCP Manager |
 | Claude Desktop, Cline Desktop | MCP |
-| ZCode | Skills |
+| ZCode | Desktop detection only |
 
-The catalog covers standalone desktop agents. All IDEs, including Cursor, Kiro and Windsurf, are excluded. Desktop profiles or application data establish discovery. Installing an IDE extension or CLI alone cannot activate an adapter. Some desktop apps share user settings with their CLI. Custom adapters require the `platform` field set to `desktop` and `kind` set to `standalone-agent`. When upgrading, Modu migrates unambiguous desktop bindings and rediscovers shared desktop/CLI bindings. The previous browser workspace is retained under its original storage key.
+The catalog covers standalone desktop agents. All IDEs, including Cursor, Kiro and Windsurf, are excluded. Desktop profiles or application data establish discovery. Installing an IDE extension or CLI alone cannot activate an adapter. Some desktop apps share user settings with their CLI. Custom adapters require the `platform` field set to `desktop` and `kind` set to `standalone-agent`. When upgrading, Modu migrates unambiguous plugin and MCP desktop bindings and rediscovers shared desktop/CLI bindings. The previous browser workspace is retained under its original storage key.
 
 Modu excludes host-provided entries from inventory, sources and destinations using reserved directories and provenance metadata. User-installed official extensions remain manageable. The host's plugin manager handles plugin installation and activation.
 
-DeepSeek uses `DSH_HOME/profiles/desktop/cordis.patch.yml`. Modu appends its own block of official `@deepseek-ai/dsh-mcp-manager/server` entries and preserves existing settings and comments. Restart the desktop app to load changes. Install PyYAML with `python -m pip install PyYAML` to read an existing YAML sequence. Unsupported layouts and name conflicts are skipped. Personal and shared Skills use `DSH_HOME/skills` and `DSH_AGENTS_HOME/skills`. [Official MCP Manager](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/mcp/mcp-manager)
+DeepSeek uses `DSH_HOME/profiles/desktop/cordis.patch.yml`. Modu appends its own block of official `@deepseek-ai/dsh-mcp-manager/server` entries and preserves existing settings and comments. Restart the desktop app to load changes. Install PyYAML with `python -m pip install PyYAML` to read an existing YAML sequence. Unsupported layouts and name conflicts are skipped. [Official MCP Manager](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/mcp/mcp-manager)
 
 For Claude Desktop, Modu manages the app's user MCP configuration. CC Switch manages providers for Claude Desktop and documents that the MCP and Skills panels on that page target Claude Code. [CC Switch feature matrix](https://github.com/farion1231/cc-switch#features)
 

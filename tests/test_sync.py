@@ -24,7 +24,7 @@ class SyncTests(unittest.TestCase):
         self.cfg("codex",'# original\nmodel = "chosen"\n[projects."C:/example"]\ntrust_level = "trusted"\n')
         self.cfg("antigravity",'{"general":{"unchanged":true}}')
         self.cfg("opencode",'{// keep jsonc comment\n"mcp":{"servers":{}}, "other":1,}')
-        skill=self.specs["workbuddy"]["dirs"]["skills"]/"demo"
+        skill=(self.specs["workbuddy"]["root"]/"skills")/"demo"
         skill.mkdir(parents=True);(skill/"SKILL.md").write_text("# Demo",encoding="utf8")
         (skill/"scripts").mkdir();(skill/"scripts"/"demo.txt").write_bytes(b"helper")
     def cfg(self,rt,s):
@@ -35,7 +35,7 @@ class SyncTests(unittest.TestCase):
         row=self.row(rt,kind,key)
         return {**row,"rt":rt,**over}
     def test_discovery_and_cross_runtime(self):
-        plan=self.manager.plan([],True,skills=True)
+        plan=self.manager.plan([],True)
         self.assertEqual(len(plan["runtimes"]),4);json.dumps(plan)
         self.assertEqual({op["rt"] for op in plan["actions"] if op["key"]=="files"},{"antigravity","codex","opencode"})
         self.assertTrue(any(i["key"]=="private" for i in plan["issues"]))
@@ -46,9 +46,9 @@ class SyncTests(unittest.TestCase):
         self.assertIn("# original",self.specs["codex"]["config"].read_text())
         self.assertIn("// keep jsonc comment",self.specs["opencode"]["config"].read_text())
         self.assertEqual(m.load_config(self.specs["antigravity"])["doc"]["general"],{"unchanged":True})
-        self.assertEqual((self.specs["codex"]["dirs"]["skills"]/"demo"/"scripts"/"demo.txt").read_bytes(),b"helper")
-        self.assertTrue((self.specs["antigravity"]["dirs"]["skills"]/"demo").exists())
-        self.assertEqual(self.manager.plan([],True,skills=True)["actions"],[])
+        self.assertTrue(all(op["type"] == "MCP" for op in result["done"]))
+        self.assertFalse((self.home/".agents"/"skills"/"demo").exists())
+        self.assertEqual(self.manager.plan([],True)["actions"],[])
     def test_conflicts_and_blocked_targets(self):
         old=self.edit("workbuddy","MCP","files",enabled=False)
         self.cfg("workbuddy",'{"mcpServers":{"files":{"command":"different"}}}')
@@ -65,17 +65,17 @@ class SyncTests(unittest.TestCase):
         self.assertTrue(any(i["rt"]=="antigravity" for i in r["issues"]));self.assertTrue(any(i["rt"]=="opencode" for i in r["done"]))
         self.assertEqual(m.load_config(self.specs["antigravity"])["doc"],{"edited":"externally"})
         with self.assertRaises(ValueError):self.manager.apply(p["token"])
-    def test_native_formats_and_reversible_definition(self):
+    def test_native_formats_ignore_legacy_command_edits(self):
         self.cfg("opencode",'{"mcp":{"v1":{"type":"local","command":["node"],"enabled":true}}}')
         self.cfg("codex",'[mcp_servers."one.dot"]\ncommand = "python"\n[mcp_servers."one.dot".env]\nX = "keep"\n[mcp_servers.two]\ncommand="other"\n')
-        cmd=self.specs["opencode"]["dirs"]["commands"]/"start.md";cmd.parent.mkdir();cmd.write_text("do something")
-        edits=[self.edit("opencode","MCP","v1",enabled=False),self.edit("codex","MCP","one.dot",enabled=False),self.edit("opencode","Command","commands/start.md",enabled=False)]
+        cmd=(self.specs["opencode"]["root"]/"commands")/"start.md";cmd.parent.mkdir();cmd.write_text("do something")
+        edits=[self.edit("opencode","MCP","v1",enabled=False),self.edit("codex","MCP","one.dot",enabled=False),{"rt":"opencode","type":"Command","key":"commands/start.md","enabled":False,"rev":"stale"}]
         p=self.manager.plan(edits,False);r=self.manager.apply(p["token"]);self.assertEqual(r["issues"],[])
         self.assertFalse(self.row("opencode","MCP","v1")["enabled"])
         self.assertEqual(self.row("codex","MCP","one.dot")["config"]["env"],{"X":"keep"})
         self.assertEqual(self.row("codex","MCP","two")["config"]["command"],"other")
-        self.assertFalse(cmd.exists());self.assertTrue(cmd.with_name("start.md.modu-disabled").exists())
-        p=self.manager.plan([self.edit("opencode","Command","commands/start.md",enabled=True)],False);self.manager.apply(p["token"]);self.assertTrue(cmd.exists())
+        self.assertTrue(cmd.exists())
+        self.assertFalse(cmd.with_name("start.md.modu-disabled").exists())
     def test_share_conflict_and_custom(self):
         self.cfg("antigravity",'{"mcpServers":{"files":{"command":"other"}}}')
         p=self.manager.plan([],True);self.assertFalse(p["actions"]);self.assertTrue(p["issues"])
@@ -107,7 +107,10 @@ class SyncTests(unittest.TestCase):
         self.assertTrue(any(r["rows"] for r in inventory["inventory"]))
         self.assertNotIn("token",inventory)
         self.assertNotIn("actions",inventory)
-        plan=json.loads(request("POST","/api/plan",{"share":True}))
+        plan=json.loads(request("POST","/api/plan",{"share":True,"skills":True,
+                   "edits":[{"rt":"workbuddy","key":"skills/demo/SKILL.md","type":"Skill","enabled":False}]}))
+        self.assertEqual({a["type"] for a in plan["actions"]},{"MCP"})
+        self.assertEqual({row["type"] for rt in inventory["inventory"] for row in rt["rows"]},{"MCP"})
         self.assertTrue(json.loads(request("POST","/api/apply",{"token":plan["token"]}))["done"])
 
 if __name__=="__main__":unittest.main(verbosity=2)

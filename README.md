@@ -1,6 +1,6 @@
 # Modu
 
-Modu 在一个本地页面里管理独立桌面 Agent 的用户扩展。通过本机启动器打开后会自动检测桌面应用。在个人工作区查看各应用的 MCP 与 Skill，并按需一键同步兼容配置。
+Modu 在一个本地页面里管理独立桌面 Agent 的用户扩展。通过本机启动器打开后会自动检测桌面应用。在个人工作区查看各应用的 宿主插件与独立配置的 MCP 服务，并按需一键同步兼容的 MCP 配置。
 
 [English](README.en.md) · [贡献指南](CONTRIBUTING.md) · [MIT 许可证](LICENSE)
 
@@ -20,21 +20,19 @@ macOS 或 Linux 如使用 `python3`，将命令中的 `python` 换成 `python3`�
 
 启动和「重新检测」都会只读加载用户扩展。检测结果会直接显示在扩展库中，保留尚未同步的编辑。写回配置或分发扩展需要点击同步。直接双击 HTML 可导入或导出工作区备份。
 
-Modu 会核对宿主的内置 Skill 目录和 WorkBuddy 的来源索引。同名且 `SKILL.md` 内容与内置定义相同的副本会从扩展库和分发计划中排除，包括多个 Agent 共用的副本。共享目录中的条目数表示可发现的 Skill 数量，不能据此判断谁安装了它们。
+扩展库显示用户安装的宿主插件和独立配置的 MCP 服务。插件包内的 Skill、命令和 Hook 随插件整体管理。宿主预置项及独立 Skill 不进入扩展库或同步计划。
 
 ## 第一次同步
 
 1. 点击 **同步所有运行环境**。个人工作区会显示发现的扩展、所属环境和启停状态。
-2. 尝试在一个环境中停用某项扩展，重新同步。检查待写回文件和变更列表，然后点击 **应用全部变更**。
-3. 要开启一键写回，勾选 **下次点击同步时，直接应用无冲突变更**。跨环境分发 MCP 和 Skill 都可以单独开启。
+2. 尝试在一个环境中停用某个 MCP 服务，重新同步。检查待写回文件和变更列表，然后点击 **应用全部变更**。
+3. 要开启一键写回，勾选 **下次点击同步时，直接应用无冲突变更**。可单独开启兼容 MCP 服务的跨环境分发。
 
 | 对象 | Modu 的处理方式 |
 | --- | --- |
 | MCP 服务 | 识别 JSON/JSONC 的 `mcpServers`、Codex TOML 的 `mcp_servers` 及 OpenCode 新旧 MCP 结构。可按环境编辑和启停。 |
 | 共享 MCP | 向缺少该服务的环境复制兼容的标准输入输出命令及参数。含运行时专属字段、环境变量或同名定义冲突的服务会显示为跳过。 |
-| Skill | 扫描 `SKILL.md`，可分发含脚本和资源的完整目录。已存在的目标与内容不同的同名包会保留原样。 |
-| Command、Agent、Rule | 识别支持目录内的 Markdown 定义文件，通过可逆的文件名变更控制启停。 |
-| Plugin、Hook | 将受支持的清单文件纳入库存，安装与启停沿用各运行环境自身的机制。 |
+| 宿主插件 | 根据受支持的安装记录或插件清单展示。安装、升级与启停使用宿主自己的插件管理器。 |
 
 同名冲突会逐项显示。若预览后文件被其他程序修改，Modu 会提示重新核对。现有 Agent 会话是否需要重新加载取决于其运行环境。
 
@@ -44,23 +42,23 @@ Modu 会核对宿主的内置 Skill 目录和 WorkBuddy 的来源索引。同名
 
 | 应用 | 同步内容 |
 | --- | --- |
-| Codex Desktop、WorkBuddy | 用户 MCP、Skill 和已注册的用户插件。插件启停由宿主管理。 |
-| OpenCode Desktop、Antigravity App | 用户 MCP、Skill 和受支持的扩展清单 |
-| DeepSeek Harness Desktop | 用户 Skill 和通过官方 MCP Manager 注册的 Modu 服务 |
+| Codex Desktop、WorkBuddy | 用户 MCP 和已注册的用户插件。插件启停由宿主管理。 |
+| OpenCode Desktop、Antigravity App | 用户 MCP 和受支持的插件清单 |
+| DeepSeek Harness Desktop | 通过官方 MCP Manager 注册的 Modu 服务 |
 | Claude Desktop、Cline Desktop | 用户 MCP |
-| ZCode | 用户 Skill |
+| ZCode | 仅检测桌面环境 |
 
 同步范围限于独立桌面 Agent，排除所有 IDE，包括自带 Agent 的 Cursor、Kiro 和 Windsurf。
 
 Modu 根据桌面应用的数据目录或桌面 profile 发现宿主。在 VS Code 中使用 Cline 需要安装并启用该扩展。Cline Desktop 有独立的桌面入口。仅安装命令行工具或 IDE 插件不会触发同步。Codex、OpenCode 等产品的桌面版和命令行版共用部分设置，修改这些设置会影响使用它们的两端。
 
-Modu 根据系统目录、内置标记和 WorkBuddy 的来源索引识别预置项，在清单、分发源和写入目标中过滤这些扩展。用户自行安装的官方扩展仍可登记。Plugin 与 Hook 的安装和启用交给各宿主的插件管理器。
+Modu 根据系统目录、内置标记和 WorkBuddy 的预置插件索引识别预置项，在清单、分发源和写入目标中过滤这些扩展。用户自行安装的官方扩展仍可登记。宿主插件的安装和启用交给各宿主的插件管理器。
 
 ### DeepSeek Harness Desktop
 
 桌面 profile 位于 `DSH_HOME/profiles/desktop`（默认 `~/.dsh/profiles/desktop`）。Modu 在 `cordis.patch.yml` 末尾维护独立区块，为同步的 MCP 服务添加官方 `@deepseek-ai/dsh-mcp-manager/server` 条目。重开桌面应用即可加载。读取已有 YAML 配置需要 PyYAML（`python -m pip install PyYAML`）。Modu 保留文件中原有的条目和注释，遇到同名服务或无法识别的结构会提示核对。
 
-个人与共享 Skill 分别在 `DSH_HOME/skills` 和 `DSH_AGENTS_HOME/skills`。目录形式的 Skill 可跨宿主分发。[官方 MCP Manager](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/mcp/mcp-manager)
+[官方 MCP Manager](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/mcp/mcp-manager)
 
 ### 与 CC Switch 的桌面端对比
 
@@ -74,7 +72,7 @@ Modu 根据系统目录、内置标记和 WorkBuddy 的来源索引识别预置�
 
 只需要维护清单时，可以直接打开构建产物 `Modu.html`。它支持工作区备份和恢复，以及浏览器已授权的文件操作。本机启动器提供自动发现和批量写回。
 
-首次打开桌面版会从旧工作区迁移明确属于桌面应用的关联。共用 CLI 或插件来源的旧条目在发现桌面应用后重新读取。旧版浏览器存储仍保留原数据。
+首次打开新版会将旧工作区中明确属于桌面应用的宿主插件和 MCP 关联迁移到新的浏览器存储键。共用 CLI 或插件来源的旧条目在发现桌面应用后重新读取。旧版浏览器存储仍保留原数据。
 
 浏览器按来源保存工作区。从离线页面迁移到本机服务，先导出个人工作区备份，再在新页面导入。备份可能包含 MCP 参数、环境变量与凭据，请只使用合成配置提交示例、问题报告和测试。
 

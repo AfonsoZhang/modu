@@ -19,7 +19,6 @@ async function nativeRequest(route,body){
  const output=await r.json();if(!r.ok)throw Error(route==="detect"&&r.status===404?"请关闭旧版启动器，使用新版启动器重新打开 Modu。":output.error||"本机请求失败");if(output.scope!=="desktop"||!Array.isArray(output.runtimes)||!output.runtimes.every(r=>r.platform==="desktop"&&desktopRuntime(r)))throw Error("请关闭旧版启动器，使用本版启动器重新同步桌面应用。");return output;
 }
 let detectedEnvironments=null, detectionBusy=false, detectionError="", detectionTime="", detectionWarnings=[];
-let hostSkillSignatures={};
 const environmentLabels={installed:"已检测到应用",profile:"仅发现桌面配置",absent:"未检测到",unknown:"无法确认"};
 function foundEnvironment(id){
  const status=detectedEnvironments?.get(id)?.status;
@@ -65,7 +64,6 @@ async function detectEnvironments(){
    const result=await nativeRequest("detect",{inventory:true});
    if(!result.runtimes.every(r=>Object.hasOwn(environmentLabels,r.status)))throw Error("启动器返回了未知的检测状态，请更新后重试。");
    detectedEnvironments=new Map(result.runtimes.map(r=>[r.id,r]));
-   hostSkillSignatures=result.hostSkillSignatures||{};
    detectionWarnings=Array.isArray(result.warnings)?result.warnings:[];
    if(Array.isArray(result.inventory)){
      const reports=result.inventory.filter(r=>foundEnvironment(r.id));
@@ -83,12 +81,12 @@ async function detectEnvironments(){
 function editsForNative(s){
  const edits=[],blocked=[];
  for(const e of s.entries)for(const b of e.bindings){
-   if(hostItem(e)||hostItem(b))continue;
-   if(!b.enabled&&e.type==="MCP"&&b.key)blocked.push([b.runtime,b.key]);
+   if(e.type!=="MCP"||hostItem(e)||hostItem(b))continue;
+   if(!b.enabled&&b.key)blocked.push([b.runtime,b.key]);
    if(b.native&&nativeValue(b)!==b.native.base){
-     if(e.type==="MCP"&&(b.key!==b.native.key||!isObject(b.config)))throw Error(e.name+" 的原生 MCP 键名或配置已移除，请恢复原键名后同步。");
-     edits.push({rt:b.runtime,type:e.type,key:b.native.key,rev:b.native.rev,enabled:b.enabled,...(e.type==="MCP"?{config:b.config}:{})});
-   }else if(!b.native&&e.type==="MCP"&&b.key&&b.config&&b.enabled){
+     if(b.key!==b.native.key||!isObject(b.config))throw Error(e.name+" 的原生 MCP 键名或配置已移除，请恢复原键名后同步。");
+     edits.push({rt:b.runtime,type:"MCP",key:b.native.key,rev:b.native.rev,enabled:b.enabled,config:b.config});
+   }else if(!b.native&&b.key&&b.config&&b.enabled){
      edits.push({rt:b.runtime,type:"MCP",key:b.key,rev:"absent",enabled:true,config:b.config,portableInput:true});
    }
  }
@@ -101,13 +99,11 @@ function settleNative(s,reports,done=[],adopt=false){
    if(!s.runtimes.some(r=>r.id===report.id))s.runtimes.push({id:report.id,name:report.name,platform:"desktop",kind:"standalone-agent",glyph:"terminal",color:"slate"});
    const seen=new Set();
    const excluded=new Set(report.excluded||[]);
-   const skillFiles=(report.excludedSkillFiles||[]).map(path=>path.replaceAll("\\","/"));
    const protectedMcp=new Set(report.excludedMcp||[]);
    for(const e of s.entries)e.bindings=e.bindings.filter(b=>b.runtime!==report.id||!(hostItem(b)||
-     (e.type==="MCP"?protectedMcp.has(b.key):excluded.has(b.native?.key)||excluded.has(b.path)||
-       (e.type==="Skill"&&b.path?.includes("/")&&skillFiles.some(path=>path.endsWith("/"+b.path.replaceAll("\\","/")))))));
+     (e.type==="MCP"?protectedMcp.has(b.key):excluded.has(b.native?.key)||excluded.has(b.path))));
    for(const row of report.rows){
-     if(hostItem(row))continue;
+     if(!TYPE_NAMES.includes(row.type)||hostItem(row))continue;
      const rt=report.id,code=syncKey(rt,row.type,row.key);seen.add(code);
      let e=s.entries.find(x=>x.type===row.type&&x.bindings.some(b=>b.runtime===rt&&(b.native?.key===row.key||(row.type==="MCP"?b.key===row.key:b.path===row.path))));
      let b=e?.bindings.find(i=>i.runtime===rt);
@@ -122,7 +118,7 @@ function settleNative(s,reports,done=[],adopt=false){
          if(nativeValue({...b,config:converted})===nativeValue(candidate))differing=false;
        }
      }
-     if(b&&differing&&!completed.has(code)&&!adopt&&((b.native&&nativeValue(b)!==b.native.base)||(!b.native&&row.type==="MCP")))continue;
+     if(row.type==="MCP"&&b&&differing&&!completed.has(code)&&!adopt&&((b.native&&nativeValue(b)!==b.native.base)||(!b.native&&row.type==="MCP")))continue;
      if(!e){
        e=s.entries.find(x=>x.name===row.name&&x.type===row.type&&!x.bindings.some(i=>i.runtime===rt));
        if(!e){const [glyph,color]=artFor(row.type);e={id:uid(),name:row.name,type:row.type,description:"",glyph,color,version:"",created:Date.now(),bindings:[]};s.entries.push(e)}
@@ -141,7 +137,7 @@ function settleNative(s,reports,done=[],adopt=false){
        if(e.type==="MCP"&&(!b.enabled&&completed.has(code)||b.native.rev==="absent"&&!adopt)){
          b.native.rev="absent";if(completed.has(code))b.native.base=nativeValue(b);return true;
        }
-       return !adopt&&nativeValue(b)!==b.native.base;
+       return e.type==="MCP"&&!adopt&&nativeValue(b)!==b.native.base;
      });
    }
  }
@@ -167,7 +163,6 @@ function nativePanel(result,applied=false,done=[]){
  modal("同步所有运行环境",'<p class="hint">已读取 '+found+' 个本机运行环境，共 '+total+' 条扩展记录。清单已更新到个人工作区。</p>'+
  syncList(runtimes,list,issues,applied)+changed+syncIssues(allIssues)+deepseekHint(runtimes,list)+
  '<label class="sync-share"><input type="checkbox" id="syncShare" '+((lastSync?.share??sharedPreferences().mcp)?"checked":"")+'> 向缺少该服务的环境分发兼容 MCP</label><p class="small">仅分发运行命令与参数一致的标准输入输出服务。已停用、含环境变量或专属配置的服务保留各自设置。</p>'+
- '<label class="sync-share"><input type="checkbox" id="syncSkills" '+((lastSync?.skills??sharedPreferences().skills)?"checked":"")+'> 向缺少该技能的环境分发完整 Skill 包</label><p class="small">包含 SKILL.md、脚本与资源。同名包不同、目标已存在或含本机环境文件时跳过。</p>'+
  quickOption()+
  ((lastSync?.issues||[]).some(i=>i.text==="本机与工作区同时发生变化")?button("sync-adopt","采用本机版本解决冲突","","ghost"):"")+
  '<div class="modal-actions">'+button("close","关闭","","ghost")+
@@ -178,11 +173,12 @@ function deepseekHint(reports,actions){
  if(!d||!(d.rows.some(r=>r.type==="MCP")||actions.some(a=>a.rt==="deepseek"&&a.type==="MCP")))return "";
  return '<p class="hint">DeepSeek Harness Desktop 通过官方 MCP Manager 加载服务。重开桌面应用后生效。<br><code>'+esc(d.file)+'</code></p>';
 }
-async function syncNative(share=false,skills=false,quick=false){
+async function syncNative(share=false,quick=false){
  const desired=editsForNative(db.spaces.personal);
- const report=await nativeRequest("plan",{...desired,share,skills});
+ const report=await nativeRequest("plan",{...desired,share});
+ if(report.actions.some(a=>a.type!=="MCP"))throw Error("请更新本机启动器，仅应用 MCP 服务变更。");
  change((s,d)=>{settleNative(s,report.runtimes);d.active="personal"},"同步本机运行环境清单","personal");
- lastSync={...report,share,skills,raw};resetFilters();render();if(quick&&report.actions.length)await applyNative();else nativePanel(report);
+ lastSync={...report,share,raw};resetFilters();render();if(quick&&report.actions.length)await applyNative();else nativePanel(report);
 }
 async function adoptNativeChanges(){
  if(!lastSync||raw!==lastSync.raw)throw Error("工作区已变化，请重新核对。");
@@ -200,7 +196,7 @@ async function adoptNativeChanges(){
    }
    s.entries=s.entries.filter(e=>e.bindings.length);
  },"采用本机版本解决 "+conflicts.length+" 项冲突","personal");
- const prefs=sharedPreferences();await runSync(false,prefs.mcp===true,prefs.skills===true);
+ const prefs=sharedPreferences();await runSync(false,prefs.mcp===true);
 }
 async function applyNative(){
  if(!lastSync||raw!==lastSync.raw)throw Error("工作区已变化，请重新同步后核对。");
@@ -221,17 +217,16 @@ function startHelp(){return '<div class="notice"><b>自动发现本机 Runtime</
 async function browserPlans(quick=false){
  const plans=[],issues=[];
  for(const r of space().runtimes){
-   const a=attachments.get(r.id),d=directories.get(r.id);if(!a&&!d)continue;
-   if(a){try{
+   const a=attachments.get(r.id);if(!a)continue;
+   try{
      const current=await (await a.handle.getFile()).text(),p=writePlan(r.id,a);
      if(current!==a.rawText)throw Error("配置已在外部修改，请重新连接以核对。");
-     const n=p.added.length+p.changed.length+p.removed.length;if(n)plans.push({rt:r.id,kind:"mcp",item:a,plan:p,n,detail:[...p.added.map(x=>"新增 "+x),...p.changed.map(x=>"修改 "+x),...p.removed.map(x=>"移除 "+x)]});
-   }catch(e){issues.push({rt:r.id,text:e.message})}}
-   if(d){const items=directoryPlan(r.id);if(items.length)plans.push({rt:r.id,kind:"dir",item:d,plan:items,n:items.length,detail:items.map(i=>(i.enabled?"启用 ":"停用 ")+i.path)})}
+     const n=p.added.length+p.changed.length+p.removed.length;if(n)plans.push({rt:r.id,item:a,plan:p,n,detail:[...p.added.map(x=>"新增 "+x),...p.changed.map(x=>"修改 "+x),...p.removed.map(x=>"移除 "+x)]});
+   }catch(e){issues.push({rt:r.id,text:e.message})}
  }
  lastSync={plans,issues,raw};
  if(quick&&plans.length){await applyBrowser();return}
- const known=space().runtimes.filter(r=>attachments.has(r.id)||directories.has(r.id));
+ const known=space().runtimes.filter(r=>attachments.has(r.id));
  modal("同步所有运行环境",startHelp()+'<h3>本次浏览器已连接 '+known.length+' 个环境</h3>'+
  (known.length?'<p class="small">'+esc(known.map(r=>r.name).join("、"))+'</p>':"")+
  (plans.length?'<ul class="sync-plans">'+plans.flatMap(p=>p.detail.map(t=>'<li>'+esc(rtName(p.rt)+" · "+t)+'</li>')).join("")+'</ul>':known.length?'<p class="hint">已连接的配置没有待应用变更。</p>':"")+syncIssues(issues)+(known.length?quickOption():"")+
@@ -241,16 +236,10 @@ async function applyBrowser(){
  if(!lastSync||lastSync.raw!==raw)throw Error("工作区已变化，请重新同步。");
  const issues=[...lastSync.issues],done=[];
  for(const p of lastSync.plans)try{
-   if(p.kind==="mcp"){
-     const writer=await p.item.handle.createWritable();
-     try{if((await (await p.item.handle.getFile()).text())!==p.item.rawText)throw Error("文件已变化，请重新连接。");await writer.write(p.plan.text);await writer.close()}
-     catch(e){try{await writer.abort()}catch{}throw e}
-     p.item.rawText=p.plan.text;p.item.keys=p.plan.keys;done.push(...p.detail.map(t=>rtName(p.rt)+" · "+t));
-   }else{
-     if(await p.item.root.requestPermission({mode:"readwrite"})!=="granted")throw Error("未获得目录写入权限。");
-     const excluded=await directoryExclusions(p.item.root,p.rt);
-     for(const i of p.plan){if(!excluded||excluded(i.path))continue;await renameDefinition(i.record,i.enabled);i.record.enabled=i.enabled;done.push(rtName(p.rt)+" · "+i.path)}
-   }
+   const writer=await p.item.handle.createWritable();
+   try{if((await (await p.item.handle.getFile()).text())!==p.item.rawText)throw Error("文件已变化，请重新连接。");await writer.write(p.plan.text);await writer.close()}
+   catch(e){try{await writer.abort()}catch{}throw e}
+   p.item.rawText=p.plan.text;p.item.keys=p.plan.keys;done.push(...p.detail.map(t=>rtName(p.rt)+" · "+t));
  }catch(e){issues.push({rt:p.rt,text:e.message})}
  change(()=>{},"同步已连接环境，已应用 "+done.length+" 项变更");render();lastSync=null;
  modal("同步结果",'<p class="hint">已应用 '+done.length+' 项变更。</p>'+syncIssues(issues)+'<div class="modal-actions">'+button("close","完成","","primary")+'</div>');
@@ -258,15 +247,15 @@ async function applyBrowser(){
 function sharedPreferences(){
  try{return JSON.parse(localStorage.getItem("modu.distribution.v1")||"{}")||{}}catch{return {}}
 }
-async function runSync(apply=false,share,skills){
+async function runSync(apply=false,share){
  if(detectionBusy){toast("正在读取扩展，检测完成后可同步。");return}
- const quick=!apply&&share===undefined&&skills===undefined&&automaticSync();
+ const quick=!apply&&share===undefined&&automaticSync();
  const prefs=sharedPreferences();
- share=share??(prefs.mcp===true);skills=skills??(prefs.skills===true);
- if(nativeToken&&!apply)try{localStorage.setItem("modu.distribution.v1",JSON.stringify({mcp:share,skills}))}catch{}
+ share=share??(prefs.mcp===true);
+ if(nativeToken&&!apply)try{localStorage.setItem("modu.distribution.v1",JSON.stringify({mcp:share}))}catch{}
  if(syncBusy)return;syncBusy=true;
  modal("同步所有运行环境",'<p class="hint" role="status">'+(apply?"正在应用已确认的变更…":"正在核对运行环境…")+'</p>');
- try{if(nativeToken){if(apply)await applyNative();else await syncNative(share,skills,quick)}else if(apply)await applyBrowser();else await browserPlans(quick)}
+ try{if(nativeToken){if(apply)await applyNative();else await syncNative(share,quick)}else if(apply)await applyBrowser();else await browserPlans(quick)}
  catch(err){modal("同步未完成",'<p class="notice">'+esc(err.message)+'</p><div class="modal-actions">'+button("close","关闭","","ghost")+button("sync-all","重新核对","history","outline")+'</div>')}
  finally{syncBusy=false}
 }

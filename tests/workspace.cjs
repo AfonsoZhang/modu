@@ -2,19 +2,13 @@ const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/st
 const dist=path.resolve(__dirname,"../web"),events={},elements=new Map(),storage=new Map();
 function el(k){if(!elements.has(k))elements.set(k,{innerHTML:"",textContent:"",classList:{add(){},remove(){}},addEventListener(){},setAttribute(){},showModal(){this.open=true},close(){this.open=false}});return elements.get(k)}
 const ctx={console,assert,JSON,structuredClone,crypto:webcrypto,setTimeout,clearTimeout,URL,Blob,document:{querySelector:el,addEventListener:(k,fn)=>events[k]=fn,body:el("body")},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},window:{addEventListener(){},scrollTo(){}}};vm.createContext(ctx);
-for(const file of ["icons.js","model.js","directories.js","sync.js","app.js"])vm.runInContext(fs.readFileSync(path.join(dist,file),"utf8"),ctx,{filename:file});
+for(const file of ["icons.js","model.js","sync.js","app.js"])vm.runInContext(fs.readFileSync(path.join(dist,file),"utf8"),ctx,{filename:file});
 const run=s=>vm.runInContext(s,ctx);
 (async()=>{
-ctx.factoryHash=require("node:crypto").createHash("sha256").update("factory\n").digest("hex");
-run('hostSkillSignatures={review:[factoryHash]}');
-ctx.factoryFile=new Blob(["factory\r\n"]);
-assert.ok(await run('suppliedSkillFile({type:"Skill",path:"skills/review/SKILL.md"},()=>factoryFile)'));
-assert.equal(await run('suppliedSkillFile({type:"Skill",path:"skills/review/SKILL.md"},()=>new Blob(["independent"]))'),false);
-assert.equal(run('directoryItem("skills-cursor/review/SKILL.md")'),null);
 assert.equal(run("db.active"),"personal");assert.equal(run("space().entries.length"),0);
 assert.deepEqual([...run("Object.keys(db.spaces)")],["personal"]);
 assert.ok(!el("#side").innerHTML.includes('data-act="spaces"'));
-run('change(s=>{for(const [id,name] of [["mine","Filesystem"],["git","GitHub"]])s.entries.push({id,name,type:"Skill",description:"",bindings:[{runtime:"workbuddy",enabled:true},{runtime:"codex",enabled:true}]})},"test");render()');
+run('change(s=>{for(const [id,name] of [["mine","Filesystem"],["git","GitHub"]])s.entries.push({id,name,type:"MCP",description:"",bindings:[{runtime:"workbuddy",enabled:true},{runtime:"codex",enabled:true}]})},"test");render()');
 const oldStore=run('JSON.stringify({...db,active:"demo",spaces:{...db.spaces,demo:{}}})');
 assert.equal(run('unpack('+JSON.stringify(oldStore)+').spaces.personal.entries[0].id'),"mine");
 assert.equal(run('unpack('+JSON.stringify(oldStore)+').active'),"personal");
@@ -22,7 +16,7 @@ const migrated=run('cleanSpace({runtimes:DEFAULT_RUNTIMES.slice(0,4),entries:[]}
 assert.equal(migrated.length,run("DEFAULT_RUNTIMES.length"));assert.ok(migrated.includes("deepseek"));assert.ok(!migrated.includes("codebuddy"));
 assert.ok(!run('runtimesPage()').includes('Cline Desktop'));
 run('detectedEnvironments=new Map(["workbuddy","codex","antigravity"].map(id=>[id,{id,status:"installed"}]));render()');
-const legacy=run('cleanSpace({runtimes:[{id:"cline",name:"Cline"},{id:"codex",name:"Codex CLI"},{id:"workbuddy",name:"WorkBuddy"}],entries:[{id:"one",name:"mixed",type:"Skill",bindings:["cline","codex","workbuddy"].map(runtime=>({runtime,enabled:true}))}]})');
+const legacy=run('cleanSpace({runtimes:[{id:"cline",name:"Cline"},{id:"codex",name:"Codex CLI"},{id:"workbuddy",name:"WorkBuddy"}],entries:[{id:"one",name:"mixed",type:"MCP",bindings:["cline","codex","workbuddy"].map(runtime=>({runtime,enabled:true}))}]})');
 assert.deepEqual(Array.from(legacy.entries[0].bindings,b=>b.runtime),["workbuddy"]);
 assert.equal(run('desktopRuntime({id:"editor",name:"Editor",platform:"desktop",kind:"ide"})'),false);
 assert.equal(run('desktopRuntime({id:"manual",name:"Cursor",platform:"desktop",kind:"standalone-agent"})'),false);
@@ -35,25 +29,23 @@ await run('importFile({name:"settings.json",size:99,text:async()=>JSON.stringify
 assert.equal(run("db.active"),"personal");assert.equal(run("space().entries.length"),1);assert.equal(run('mcpEntries(space(),"workbuddy").fs.command'),"local-server");
 run('change(s=>{s.entries[0].bindings[0].enabled=false},"test")');assert.equal(run('Object.keys(mcpEntries(space(),"workbuddy")).length'),0);assert.equal(run('writePlan("workbuddy",attachments.get("workbuddy")).removed[0]'),"fs");assert.equal(run('JSON.parse(writePlan("workbuddy",attachments.get("workbuddy")).text).other.keep'),true);
 const backup=run("JSON.stringify(cleanSpace(space()))");assert.equal(run("JSON.stringify(cleanSpace(JSON.parse("+JSON.stringify(backup)+")))"),backup);
-assert.throws(()=>run('cleanSpace({runtimes:[],entries:[{id:"x",name:"test",type:"Skill",bindings:[{runtime:"missing",enabled:true}]}]})'));
-await run('scan([{webkitRelativePath:"skills/notes/SKILL.md",size:30,text:async()=>"---\\nname: Test Notes\\ndescription: tracks notes\\n---\\nbody"}],"codex")');assert.equal(run('space().entries[0].name'),"Test Notes");
-assert.equal(run('directoryItem("folder/node_modules/notes/SKILL.md")'),null);
-for(const p of ["skills/.system/notes/SKILL.md","plugins/cache/openai-bundled/pkg/1/skills/notes/SKILL.md","resources/plugins/workbuddy-builtin/skills/notes/SKILL.md"])
- assert.equal(run("directoryItem("+JSON.stringify(p)+")"),null);
-assert.ok(run('directoryItem("plugins/cache/my-market/notes/1/skills/notes/SKILL.md")'));
+assert.throws(()=>run('cleanSpace({runtimes:[],entries:[{id:"x",name:"test",type:"MCP",bindings:[{runtime:"missing",enabled:true}]}]})'));
+await run('scan([{webkitRelativePath:"plugins/notes/plugin.json",size:2,text:async()=>"{}"},{webkitRelativePath:"plugins/notes/skills/example/SKILL.md"},{webkitRelativePath:"plugins/preset/plugin.json",text:async()=>JSON.stringify({isBuiltin:true})}],"antigravity")');
+assert.equal(run('space().entries[0].name'),"notes");
+assert.equal(run('space().entries[0].type'),"Plugin");
+assert.equal(run('space().entries[0].bindings[0].enabledKnown'),false);
+for(const path of ["skills/personal/SKILL.md","commands/test.md","hooks/hooks.json","agents/test.md","rules/test.md","plugins/cache/openai-bundled/p/1/.codex-plugin/plugin.json"])
+ assert.equal(run("directoryItem("+JSON.stringify(path)+")"),null);
 assert.equal(run('parseServers({mcpServers:{preset:{command:"host",source:"builtin"},mine:{command:"my-server"}}}).length'),1);
 assert.equal(run('editsForNative({entries:[{type:"MCP",bindings:[{runtime:"workbuddy",enabled:true,key:"host",config:{command:"/app/resources/plugins/workbuddy-builtin/server"}}]}]}).edits.length'),0);
 assert.ok(run('JSON.parse(writePlan("workbuddy",{rawText:JSON.stringify({mcpServers:{fs:{command:"host",isBuiltin:true}}}),keys:["fs"]}).text).mcpServers.fs.isBuiltin'));
-const offlineFilter=await run('directoryExclusions({name:".workbuddy",async getFileHandle(){return {async getFile(){return new Blob([JSON.stringify({results:[{source:"builtin",filePath:"/home/me/.workbuddy/skills/factory/SKILL.md"}]})])}}}},"workbuddy")');
-assert.ok(offlineFilter(".workbuddy/skills/factory/SKILL.md"));assert.ok(!offlineFilter(".workbuddy/skills/mine/SKILL.md"));
-assert.equal(await run('directoryExclusions({name:"nested"},"workbuddy")'),null);
-assert.equal(run('cleanSpace({runtimes:DEFAULT_RUNTIMES,entries:[{id:"one",name:"notes",type:"Skill",bindings:[{runtime:"codex",enabled:true,path:"skills/.system/notes/SKILL.md"},{runtime:"workbuddy",enabled:true,path:"skills/notes/SKILL.md"}]}]}).entries[0].bindings.length'),1);
+const kinds=["Skill","Hook","Command","Agent","Rule","Custom","Plugin","MCP"];
+ctx.legacyEntries=kinds.map(type=>({id:type,name:type,type,bindings:[{runtime:"workbuddy",enabled:true}]}));
+assert.deepEqual(Array.from(run('cleanSpace({runtimes:DEFAULT_RUNTIMES,entries:legacyEntries}).entries'),e=>e.type),["Plugin","MCP"]);
 assert.deepEqual([...run('artFor("constructor")')],["box","lilac"]);
-run('change(s=>mergeDetected(s,"antigravity",{name:"Test Notes",type:"Skill",path:"other/notes/SKILL.md"}),"test")');assert.equal(run('space().entries[0].bindings.length'),2);
-run('space().entries[0].bindings[0].enabled=false;directories.set("codex",{root:{name:"skills"},records:new Map([["skills/notes/SKILL.md",{enabled:true}]])})');assert.equal(run('directoryPlan("codex").length'),1);
-const dir={files:new Map([["SKILL.md","sample skill"]]),async getFileHandle(name,opts){if(!this.files.has(name)){if(!opts?.create)throw Object.assign(new Error(),{name:"NotFoundError"});this.files.set(name,"")}const self=this;return{getFile:async()=>new Blob([self.files.get(name)]),createWritable:async()=>({write:async b=>self.files.set(name,Buffer.from(b)),close:async()=>{}})}},async removeEntry(name){this.files.delete(name)}};ctx.dir=dir;
-await run('renameDefinition({parent:dir,base:"SKILL.md",enabled:true},false)');assert.ok(dir.files.has("SKILL.md.modu-disabled"));assert.ok(!dir.files.has("SKILL.md"));
-await run('renameDefinition({parent:dir,base:"SKILL.md",enabled:false},true)');assert.equal(dir.files.get("SKILL.md").toString(),"sample skill");dir.files.set("SKILL.md.modu-disabled","other");await assert.rejects(run('renameDefinition({parent:dir,base:"SKILL.md",enabled:true},false)'));
-run('render();details(space().entries[0].id)');assert.ok(el("#dialog").innerHTML.includes("Test Notes"));assert.ok(run('unpack(localStorage.getItem(key)).spaces.personal.entries.length')>0);
-console.log("PASS startup, filtering, view, runtime-specific toggles, persistence, import, backup validation, MCP export/diff, skill scan, deduplication, directory plan, reversible rename, collision handling, details");
+run('render();details(space().entries[0].id)');
+assert.match(el("#dialog").innerHTML,/notes/);
+assert.match(el("#dialog").innerHTML,/启用状态待确认/);
+assert.ok(run('unpack(localStorage.getItem(key)).spaces.personal.entries.length')>0);
+console.log("PASS workspace migration, extension scope, filtering, persistence, MCP export/diff and plugin manifests");
 })().catch(e=>{console.error(e);process.exitCode=1});

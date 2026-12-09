@@ -8,7 +8,6 @@ Use Python 3.11+ for the local bridge and build, and Node.js 22 for frontend tes
 | --- | --- |
 | `web/app.js`, `web/styles.css`, `web/index.html` | Workspace navigation, forms, filtering and the application layout |
 | `web/model.js` | Runtime bindings, inventory and backup validation |
-| `web/directories.js` | Browser-authorized directory access and reversible enable/disable operations |
 | `web/sync.js` | Sync requests, local baseline tracking, conflict display and optional automatic application |
 | `modu_sync.py` | Runtime discovery, native config formats, planning and applying filesystem changes, and the loopback HTTP service |
 | `scripts/build.py` | Offline HTML assembly and runtime ZIP packaging |

@@ -1,5 +1,5 @@
 "use strict";
-const TYPE_NAMES = ["MCP","Skill","Plugin","Hook","Command","Agent","Rule"];
+const TYPE_NAMES = ["MCP","Plugin"];
 const DEFAULT_RUNTIMES = [
  ["codex","Codex Desktop","codex","slate"],["workbuddy","WorkBuddy","terminal","green"],
  ["deepseek","DeepSeek Harness Desktop","terminal","blue"],["opencode","OpenCode Desktop","opencode","plum"],
@@ -12,16 +12,17 @@ const ideNames=new Set(["vscode","visualstudiocode","visualstudio","cursor","kir
 function isIdeName(name){return ideNames.has(String(name).toLowerCase().replace(/[^a-z0-9]/g,""))}
 function desktopRuntime(r){return desktopPresets.has(r.id)||(!retiredIds.has(r.id)&&!isIdeName(r.name)&&r.platform==="desktop"&&r.kind==="standalone-agent")}
 const runtimeGuides = {
- codex:["MCP · Skill","https://developers.openai.com/codex/app/"],
- opencode:["MCP · Skill","https://opencode.ai/docs/mcp-servers/"],
- workbuddy:["MCP · Skill","https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide"],
- antigravity:["MCP · Skill · 插件清单","https://antigravity.google/docs/customization-discovery/"],
+ codex:["宿主插件 · MCP 服务","https://developers.openai.com/codex/app/"],
+ opencode:["插件清单 · MCP 服务","https://opencode.ai/docs/mcp-servers/"],
+ workbuddy:["宿主插件 · MCP 服务","https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide"],
+ antigravity:["插件清单 · MCP 服务","https://antigravity.google/docs/customization-discovery/"],
  "claude-desktop":["MCP","https://modelcontextprotocol.io/docs/develop/connect-local-servers"],
  "cline-desktop":["MCP","https://docs.cline.bot/getting-started/installing-cline"],
- zcode:["Skill","https://zcode.z.ai/en/docs/skill"],
- deepseek:["Skill · MCP（官方桌面插件）","https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/mcp/mcp-manager"]
+ zcode:["仅检测桌面环境","https://zcode.z.ai/"],
+ deepseek:["MCP 服务（官方 MCP Manager）","https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/mcp/mcp-manager"]
 };
-const defaultArt = {MCP:["box","mint"],Skill:["wand","lilac"],Plugin:["puzzle","blue"],Hook:["branch","peach"],Command:["terminal","slate"],Agent:["cpu","lilac"],Rule:["shield","peach"]};
+const defaultArt = {MCP:["box","mint"],Plugin:["puzzle","blue"]};
+const typeLabels = {MCP:"MCP 服务",Plugin:"宿主插件"};
 function artFor(type){return Object.hasOwn(defaultArt,type)?defaultArt[type]:["box","lilac"]}
 function uid(){return crypto.randomUUID()}
 function blankSpace(){return {runtimes:structuredClone(DEFAULT_RUNTIMES),entries:[],log:[]}}
@@ -56,13 +57,13 @@ function cleanSpace(input){
  });
  const legacyMixed=new Set(input.runtimes.filter(r=>r.platform!=="desktop"&&["codex","opencode","antigravity","deepseek"].includes(r.id)).map(r=>r.id));
  const unique=new Set();
- const entries=input.entries.map(e=>{
+ const entries=input.entries.filter(e=>!e||typeof e.type!=="string"||TYPE_NAMES.includes(e.type)).map(e=>{
    if(!e||typeof e.id!=="string"||unique.has(e.id)||!e.id||typeof e.name!=="string"||!e.name.trim()||typeof e.type!=="string"||!e.type.trim()||!Array.isArray(e.bindings)||!e.bindings.length)throw Error("扩展信息无效。");
    unique.add(e.id);const used=new Set();
    const bindings=e.bindings.filter(b=>!excludedIds.has(b?.runtime)&&!legacyMixed.has(b?.runtime)&&!hostItem(e)&&!hostItem(b)).map(b=>{
      if(!b||!ids.has(b.runtime)||used.has(b.runtime)||typeof b.enabled!=="boolean")throw Error("扩展关联了无效的运行环境。");
      used.add(b.runtime);const binding={runtime:b.runtime,enabled:b.enabled};
-     if(e.type==="Plugin"&&b.enabledKnown===false&&b.native)binding.enabledKnown=false;
+     if(e.type==="Plugin"&&b.enabledKnown===false&&(b.native||b.path))binding.enabledKnown=false;
      if(b.key!==undefined||b.config!==undefined){
        if(e.type!=="MCP"||typeof b.key!=="string"||!b.key.trim()||!isObject(b.config))throw Error("MCP 配置格式无效。");
        binding.key=b.key;binding.config=b.config;
@@ -81,13 +82,14 @@ function cleanSpace(input){
 }
 function validColor(color){return ["mint","ink","lilac","forest","blush","blue","peach","slate","plum","orange","green","amber"].includes(color)?color:"lilac"}
 function mergeDetected(s,rt,item){
- if(hostItem(item))return;
+ if(!TYPE_NAMES.includes(item.type)||hostItem(item))return;
  let e=s.entries.find(e=>e.type===item.type&&e.bindings.some(b=>b.runtime===rt&&(item.key?b.key===item.key:(item.path&&b.path===item.path))));
  if(!e)e=s.entries.find(e=>e.type===item.type&&e.name===item.name&&!e.bindings.some(b=>b.runtime===rt));
  if(!e){const [glyph,color]=artFor(item.type);e={id:uid(),name:item.name,type:item.type,description:item.description||"",version:"",glyph,color,bindings:[],created:Date.now()};s.entries.unshift(e)}
  const binding=e.bindings.find(b=>b.runtime===rt)||{runtime:rt,enabled:item.enabled!==false};
  if(item.key){binding.key=item.key;binding.config=item.config;binding.enabled=true}
  if(item.path)binding.path=item.path;
+ if(item.enabledKnown===false)binding.enabledKnown=false;
  if(!e.bindings.includes(binding))e.bindings.push(binding);
 }
 function parseServers(data){
@@ -101,12 +103,9 @@ function directoryItem(path){
  if(hostPath(path))return null;
  const parts=path.replaceAll("\\","/").split("/"),file=parts.at(-1),parent=parts.at(-2)||"",p=parts.map(v=>v.toLowerCase());
  if(p.some(v=>["node_modules",".git",".venv","dist","vendor"].includes(v)))return null;
- if(file.toLowerCase()==="skill.md")return {name:parent||"Skill",type:"Skill",path};
+ if(p.some(v=>["skills","agents","commands","rules","hooks","cache"].includes(v)))return null;
  if(file==="plugin.json"&&[".claude-plugin",".codex-plugin",".antigravity-plugin"].includes(parent))return {name:parts.at(-3)||parent,type:"Plugin",path};
  if(file==="plugin.json"&&parts.at(-3)==="plugins")return {name:parent,type:"Plugin",path};
- if(file==="hooks.json"&&parent==="hooks")return {name:(parts.at(-3)||parent)+" Hooks",type:"Hook",path};
- const match=[["commands","Command"],["agents","Agent"],["rules","Rule"]].find(([dir])=>p.slice(0,-1).includes(dir));
- if(match&&/\.md$/i.test(file))return {name:file.slice(0,-3),type:match[1],path};
  return null;
 }
 function mcpEntries(s,rt){

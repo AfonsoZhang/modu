@@ -27,7 +27,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import secrets
 import stat
 import subprocess
@@ -44,7 +43,6 @@ LIMIT = 16 * 1024 * 1024
 MARK = ".modu-disabled"
 JSON_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|//[^\r\n]*|/\*[\s\S]*?\*/')
 TABLE = re.compile(r"""^\s*\[\s*mcp_servers\s*\.\s*("(?:\\.|[^"\\])*"|'[^']*'|[A-Za-z0-9_-]+)\s*(?:\.|\])""")
-READ_ONLY = {"Plugin", "Hook"}
 NAMES = {
     "codex": "Codex Desktop", "opencode": "OpenCode Desktop", "workbuddy": "WorkBuddy",
     "antigravity": "Antigravity App", "zcode": "ZCode", "deepseek": "DeepSeek Harness Desktop",
@@ -165,28 +163,24 @@ def locations(home, overrides=None):
     def add(key, root, config, fmt, dirs, markers):
         specs[key] = {"root":root, "config":config, "format":fmt, "dirs":dirs, "markers":markers}
 
-    shared = home/".agents"/"skills"
     codex = Path(env.get("CODEX_HOME") or home/".codex")
     add("codex", codex, codex/"config.toml", "toml",
-        {"skills":shared, "codex-skills":codex/"skills", "agents":codex/"agents"},
+        {},
         [codex/".codex-global-state.json", appdata/"Codex"])
-    specs["codex"]["host_skill_roots"] = [codex/"skills"/".system", home/".cursor"/"skills-cursor"]
     oc = Path(env.get("XDG_CONFIG_HOME") or home/".config")/"opencode"
     oc_config = Path(env["OPENCODE_CONFIG"]) if env.get("OPENCODE_CONFIG") else oc/("opencode.jsonc" if (oc/"opencode.jsonc").exists() else "opencode.json")
-    add("opencode", oc, oc_config, "open", {**{k:oc/k for k in ("skills","agents","commands","rules","hooks","plugins")}, "shared-skills":shared},
+    add("opencode", oc, oc_config, "open", {"plugins":oc/"plugins"},
         [appdata/"ai.opencode.desktop", data/"ai.opencode.desktop"])
     work = home/".workbuddy"
-    add("workbuddy", work, work/"mcp.json", "json", {"skills":work/"skills"}, [work, appdata/"WorkBuddy"])
-    specs["workbuddy"]["skill_index"] = work/".skill-list-cache.json"
+    add("workbuddy", work, work/"mcp.json", "json", {}, [work, appdata/"WorkBuddy"])
     ag = home/".gemini"/"config"
-    add("antigravity", ag, ag/"mcp_config.json", "json", {k:ag/k for k in ("skills","plugins","agents","rules")},
+    add("antigravity", ag, ag/"mcp_config.json", "json", {"plugins":ag/"plugins"},
         [home/".gemini"/"antigravity"])
     zcode = home/".zcode"
-    add("zcode", zcode, None, "skills", {"skills":zcode/"skills"}, [appdata/"ZCode"])
+    add("zcode", zcode, None, None, {}, [appdata/"ZCode"])
     dsh = Path(env.get("DSH_HOME") or home/".dsh")
     desktop = dsh/"profiles"/"desktop"
-    add("deepseek", dsh, desktop/"cordis.patch.yml", "dsh", {"skills":dsh/"skills",
-        "shared-skills":Path(env.get("DSH_AGENTS_HOME") or home/".agents")/"skills"}, [desktop/"package.json"])
+    add("deepseek", dsh, desktop/"cordis.patch.yml", "dsh", {}, [desktop/"package.json"])
     cline = Path(env.get("CLINE_DATA_DIR") or home/".cline"/"data")
     cline_cfg = Path(env.get("CLINE_MCP_SETTINGS_PATH") or cline/"settings"/"cline_mcp_settings.json")
     add("cline-desktop", cline, cline_cfg, "disabled-json", {}, [appdata/"bot.cline.app", data/"bot.cline.app"])
@@ -435,7 +429,7 @@ def registered_plugins(rt, spec, config):
                          for item in installed[key] if isinstance(item,dict) and item.get("scope")=="user" and not host_mcp(item)
                          and isinstance(item.get("installPath"),str) and Path(item["installPath"]).is_absolute())
         if not any(path.resolve().is_relative_to(cache.resolve() / market / name) and safe_file(path)
-                   for path in manifests):
+                   and not host_mcp(plugin_registry(path)) for path in manifests):
             continue
         identity = "plugins/" + key
         row = {"key":identity, "path":identity, "type":"Plugin", "name":name, "enabled":enabled is True,
@@ -460,95 +454,33 @@ def host_mcp(conf):
     return any(isinstance(arg,str) and HOST_PATH.search(arg.replace("\\","/"))
                for arg in [*argv,*(args if isinstance(args,list) else [])])
 
-def host_paths(spec):
-    index=spec.get("skill_index")
-    if not index or not index.is_file() or index.stat().st_size>LIMIT:
-        return set()
-    try:
-        data=json.loads(index.read_bytes())
-        rows=data.get("results",[]) if isinstance(data,dict) else []
-        return {Path(r["filePath"]) for r in rows if isinstance(r,dict) and host_mcp(r)
-                and isinstance(r.get("filePath"),str) and Path(r["filePath"]).is_absolute()}
-    except (OSError, ValueError, TypeError):
-        return set()
-
-def skill_fingerprint(path):
-    if not safe_file(path) or path.stat().st_size > LIMIT:
-        return None
-    return digest(path.read_bytes().replace(b"\r\n", b"\n"))
-
-def bundled_skill_signatures(specs, builtins):
-    references = set(builtins)
-    for spec in specs.values():
-        for root in spec.get("host_skill_roots", ()):
-            try:
-                references.update(root.glob("*/SKILL.md"))
-            except OSError:
+def plugin_manifests(spec):
+    """Read package manifests only, leaving bundled definitions inside their owning plugin."""
+    root = spec["dirs"].get("plugins")
+    rows, excluded = [], []
+    if not root or not root.is_dir() or root.is_symlink():
+        return rows, excluded
+    for package in sorted(root.iterdir()):
+        if (not package.is_dir() or package.name.startswith(".") or package.is_symlink()
+                or package.resolve().parent != root.resolve() or HOST_PATH.search(package.as_posix())):
+            continue
+        for folder in (".antigravity-plugin", ".claude-plugin", ".codex-plugin", ""):
+            manifest = package / folder / "plugin.json"
+            disabled = manifest.with_name(manifest.name + MARK)
+            active = safe_file(manifest)
+            path = manifest if active else disabled
+            if not safe_file(path) or not path.resolve().is_relative_to(package.resolve()):
                 continue
-    signatures = {}
-    for path in references:
-        if path.name.casefold() != "skill.md":
-            continue
-        try:
-            stamp = skill_fingerprint(path)
-        except OSError:
-            continue
-        if stamp:
-            signatures.setdefault(path.parent.name.casefold(), set()).add(stamp)
-    return signatures
+            key = "plugins/" + manifest.relative_to(root).as_posix()
+            if host_mcp(plugin_registry(path)):
+                excluded.append(key)
+            else:
+                rows.append({"key": key, "path": key, "type": "Plugin", "name": package.name,
+                             "enabled": active, "enabledKnown": not active,
+                             "rev": digest(canonical([key, active]).encode())})
+            break
+    return rows, excluded
 
-def definitions(spec,builtins,own_builtins,signatures):
-    items, files, excluded, reserved = [], {}, [], set()
-    reserved.update(p.parent.name for p in own_builtins if p.name.lower()=="skill.md")
-    for group, root in spec["dirs"].items():
-        if not root.is_dir() or root.is_symlink():
-            continue
-        if group.endswith("skills"):
-            system=root/".system"
-            if system.is_dir() and not system.is_symlink():
-                reserved.update(p.parent.name for p in system.glob("*/SKILL.md"))
-        for parent, dirs, names in os.walk(root,followlinks=False):
-            parent = Path(parent)
-            if HOST_PATH.search(parent.as_posix()):
-                dirs.clear()
-                continue
-            dirs[:] = [d for d in dirs if (not d.startswith(".") or d in {".claude-plugin",".codex-plugin",".antigravity-plugin"}) and d not in {"node_modules","dist","vendor","__pycache__"} and not (parent/d).is_symlink() and not getattr(parent/d,"is_junction",lambda:False)()]
-            dsh_skills = spec["format"]=="dsh" and group.endswith("skills")
-            if dsh_skills and parent!=root:
-                dirs.clear()
-            for name in names:
-                path = parent/name
-                if not safe_file(path):
-                    continue
-                base = name.removesuffix(MARK)
-                if dsh_skills and parent==root and re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*\.md",base):
-                    kind,label="Skill",base[:-3]
-                elif group.endswith("skills") and base.lower()=="skill.md" and (not dsh_skills or
-                        parent.parent==root and re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*",parent.name)):
-                    kind, label = "Skill",parent.name
-                elif group in {"agents","commands","rules"} and base.lower().endswith(".md"):
-                    kind,label={"agents":"Agent","commands":"Command","rules":"Rule"}[group],base[:-3]
-                elif group=="hooks" and base=="hooks.json":
-                    kind,label="Hook",parent.name
-                elif group=="plugins" and base=="plugin.json":
-                    kind,label="Plugin",parent.parent.name if parent.name.startswith(".") else parent.name
-                else:
-                    continue
-                key = group+"/"+(parent/base).relative_to(root).as_posix()
-                native_copy = (kind=="Skill" and base.lower()=="skill.md" and label.casefold() in signatures
-                               and skill_fingerprint(path) in signatures[label.casefold()])
-                if (parent/base) in builtins or native_copy:
-                    excluded.append(key)
-                    if kind=="Skill":reserved.add(label)
-                    continue
-                if key in files:
-                    raise ValueError("发现同时启用和停用的文件 "+key)
-                enabled = name==base
-                facts=path.stat()
-                rev = digest(canonical([key,enabled,facts.st_size,facts.st_mtime_ns]).encode())
-                files[key] = path
-                items.append({"key":key,"path":key,"type":kind,"name":label,"enabled":enabled,"rev":rev})
-    return items, files, excluded, reserved
 
 def portable(config, fmt):
     # Only the lossless shared stdio subset; runtime-specific options stay local.
@@ -582,44 +514,6 @@ def present(row, fmt):
         return conf
     return conf if row["enabled"] else None
 
-def skill_tree(root,protected=()):
-    if root.is_symlink() or getattr(root,"is_junction",lambda:False)():
-        raise ValueError("技能目录是链接")
-    files={}
-    for parent,dirs,names in os.walk(root,followlinks=False):
-        parent=Path(parent)
-        for name in dirs:
-            p=parent/name
-            if HOST_PATH.search(p.as_posix()):
-                raise ValueError("技能包包含宿主预置目录，已跳过整包分发")
-            if name in {".git","node_modules"} or p.is_symlink() or getattr(p,"is_junction",lambda:False)():
-                raise ValueError("技能包含独立仓库、依赖目录或链接")
-        for name in names:
-            p=parent/name
-            if p in protected:
-                raise ValueError("技能包包含宿主预置扩展，已跳过整包分发")
-            if not safe_file(p) or name==".env" or name.startswith(".env."):
-                raise ValueError("技能包含链接或本机环境文件")
-            rel=p.relative_to(root).as_posix()
-            with p.open("rb") as f:files[rel]=hashlib.file_digest(f,"sha256").hexdigest()
-    if "SKILL.md" not in files:raise ValueError("技能包缺少启用的 SKILL.md")
-    return files
-
-def copy_skill(source,target,expected):
-    if target.exists() or target.is_symlink():raise ValueError("目标目录已存在，已跳过")
-    if skill_tree(source)!=expected:raise ValueError("预览后源技能发生变化")
-    target.parent.mkdir(parents=True,exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".modu-stage-",dir=target.parent) as staging:
-        stage=Path(staging)/"bundle"
-        # Copy precisely the reviewed regular files; SKILL.md appears only at publication.
-        for name in expected:
-            src=source/name
-            if not safe_file(src) or not src.resolve().is_relative_to(source.resolve()):raise ValueError("源路径已变化")
-            out=stage/name;out.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(src,out)
-        if skill_tree(stage)!=expected:raise ValueError("复制内容校验失败")
-        if target.exists() or target.is_symlink():raise ValueError("目标目录已存在")
-        stage.rename(target)
-
 class Manager:
     def __init__(self,specs):
         self.specs=specs
@@ -646,13 +540,8 @@ class Manager:
                             "kind":"standalone-agent","status":status, "application":application,"profile":profile})
         return {"runtimes":reports,"warnings":warnings}
 
-    def inspect(self, *, known_skills=None):
+    def inspect(self):
         result={}
-        indexed={rt:host_paths(spec) for rt,spec in self.specs.items()}
-        builtins=set().union(*indexed.values())
-        signatures=bundled_skill_signatures(self.specs,builtins)
-        if known_skills is not None:
-            known_skills.update({name:sorted(values) for name,values in signatures.items()})
         for rt,s in self.specs.items():
             record={"id":rt,"platform":"desktop","kind":"standalone-agent","name":s.get("name",NAMES.get(rt,rt)),"rows":[],"status":"ready","issues":[]}
             result[rt]=record
@@ -678,49 +567,18 @@ class Manager:
                 except (OSError,ValueError,KeyError,TypeError,AttributeError) as err:
                     record["issues"].append("插件索引："+str(err))
             try:
-                rows, files, excluded, reserved=definitions(s,builtins,indexed[rt],signatures)
+                rows, excluded = plugin_manifests(s)
                 record["rows"].extend(rows)
-                record["files"]=files
-                record["excluded"]=excluded
-                record["reserved"]=reserved
+                record["excluded"] = excluded
             except (ValueError,OSError) as err:
                 record["issues"].append("扩展目录："+str(err))
-        # A shared file keeps its host ownership through every runtime that sees it.
-        protected=set(builtins)
-        for rt,r in result.items():
-            for key in r.get("excluded",[]):
-                group,rel=key.split("/",1)
-                protected.add(self.specs[rt]["dirs"][group]/rel)
-        if protected:
-            for r in result.values():
-                keep=[]
-                for row in r["rows"]:
-                    path=r.get("files",{}).get(row.get("path"))
-                    if path and path.with_name(path.name.removesuffix(MARK)) in protected:
-                        r["excluded"].append(row["key"])
-                        del r["files"][row["key"]]
-                        if row["type"]=="Skill":r["reserved"].add(row["name"])
-                    else:keep.append(row)
-                r["rows"]=keep
-        for rt,r in result.items():
-            r["protected_paths"]=protected
-            r["excludedSkillFiles"]=[str(self.specs[rt]["dirs"][group]/rel) for group,rel in
-                                     (key.split("/",1) for key in r.get("excluded",[])) if group.endswith("skills")]
         return result
-
-    def reserved_target(self,target,snapshot):
-        if HOST_PATH.search(target.resolve().as_posix()):return True
-        for rt,r in snapshot.items():
-            if target.name not in r.get("reserved",()):continue
-            if any(target.parent==path for group,path in self.specs[rt]["dirs"].items() if group.endswith("skills")):
-                return True
-        return False
 
     @staticmethod
     def public(snapshot):
-        return [{k:v for k,v in r.items() if k not in {"cfg","files","index","reserved","protected_paths"}} for r in snapshot.values()]
+        return [{k:v for k,v in r.items() if k not in {"cfg","index"}} for r in snapshot.values()]
 
-    def plan(self, edits, share, blocked=(), skills=False):
+    def plan(self, edits, share, blocked=()):
         snap=self.inspect()
         ops=[];issues=[];dirty=set();groups={};blocked=set(map(tuple,blocked))
         for rt,r in snap.items():
@@ -731,7 +589,9 @@ class Manager:
             ops.append({"rt":rt,"type":kind,"key":key,"desired":desired,"old":old,"verb":verb})
         for e in edits:
             rt,kind,key=e["rt"],e["type"],e["key"]
-            if kind=="MCP" and (host_mcp(e.get("config")) or key in snap.get(rt,{}).get("excludedMcp",[])):
+            if kind != "MCP":
+                continue
+            if host_mcp(e.get("config")) or key in snap.get(rt,{}).get("excludedMcp",[]):
                 continue
             keyname=(rt,kind,key)
             if keyname in dirty:
@@ -740,27 +600,23 @@ class Manager:
             if rt not in snap or snap[rt]["status"]=="absent":
                 issues.append({"rt":rt,"key":key,"text":"运行环境未发现"});continue
             r=snap[rt];old=r["index"].get((kind,key))
-            if kind!="MCP" and isinstance(key,str) and (key in r.get("excluded",[]) or HOST_PATH.search(key)):
-                continue
-            if not isinstance(e.get("enabled"),bool) or not isinstance(key,str) or not key or (kind=="MCP" and not isinstance(e.get("config"),dict)):
+            if not isinstance(e.get("enabled"),bool) or not isinstance(key,str) or not key or not isinstance(e.get("config"),dict):
                 raise ValueError("无效的扩展配置")
-            same = old and old["enabled"]==e["enabled"] and (kind!="MCP" or canonical(old["config"])==canonical(e["config"]))
-            if kind=="MCP" and r.get("format")=="dsh" and not DSH_NAME.fullmatch(key):
+            same = old and old["enabled"]==e["enabled"] and canonical(old["config"])==canonical(e["config"])
+            if r.get("format")=="dsh" and not DSH_NAME.fullmatch(key):
                 issues.append({"rt":rt,"key":key,"text":"服务名不符合 DeepSeek Harness 要求"});continue
-            if e.get("portableInput") and kind=="MCP" and r.get("format") in {"open1","open2","toml","dsh"}:
+            if e.get("portableInput") and r.get("format") in {"open1","open2","toml","dsh"}:
                 args=portable(e["config"],"json")
                 if not args:
                     issues.append({"rt":rt,"key":key,"text":"手工条目含无法转换的字段"});continue
                 e={**e,"config":encode_portable(args,r["format"])}
                 same=old and old["enabled"]==e["enabled"] and old["config"]==e["config"]
             if same:continue
-            if (old["rev"] if old else MISSING)!=e.get("rev") or (kind!="MCP" and not old):
+            if (old["rev"] if old else MISSING)!=e.get("rev"):
                 issues.append({"rt":rt,"key":key,"text":"本机与工作区同时发生变化"});continue
-            if kind in READ_ONLY or (kind=="MCP" and "cfg" not in r):
+            if "cfg" not in r:
                 issues.append({"rt":rt,"key":key,"text":"此配置仅支持读取"});continue
-            if kind!="MCP" and old and sum(1 for env in snap.values() if r["files"][key] in env.get("files",{}).values())>1:
-                issues.append({"rt":rt,"key":key,"text":"定义文件被多个环境共用，已跳过单环境改名"});continue
-            if kind=="MCP" and not old and not e["enabled"]:continue
+            if not old and not e["enabled"]:continue
             add(rt,kind,key,e,old,"更新" if old and old["enabled"]==e["enabled"] else "启用" if e["enabled"] else "停用")
         if share:
             for rt,r in snap.items():
@@ -781,42 +637,6 @@ class Manager:
                         issues.append({"rt":rt,"key":key,"text":"服务名不符合 DeepSeek Harness 要求"});continue
                     conf=encode_portable(shapes[0],r["format"])
                     add(rt,"MCP",key,{"enabled":True,"config":conf},None,"分发")
-        if skills:
-            candidates={}
-            for rt,r in snap.items():
-                for row in r["rows"]:
-                    if row["type"]=="Skill":
-                        candidates.setdefault(row["name"],[]).append((rt,row,r["files"][row["key"]]))
-            for name,entries in candidates.items():
-                if not any(row["enabled"] for _,row,_ in entries):continue
-                if any((rt,"Skill",row["key"]) in dirty for rt,row,_ in entries):continue
-                sources={f.parent for _,row,f in entries if row["enabled"] and f.name.lower()=="skill.md"}
-                if any(row["enabled"] and f.name.lower()!="skill.md" for _,row,f in entries):
-                    issues.append({"rt":"*","key":name,"text":"单文件 Skill 可在原环境管理，跨环境分发需要 SKILL.md 包"});continue
-                occupied={f.parent for _,_,f in entries}
-                missing=[]
-                for rt,r in snap.items():
-                    if r["status"]!="ready" or "files" not in r or any(a==rt for a,_,_ in entries):continue
-                    if name in r.get("reserved",()):continue
-                    dirs=self.specs[rt]["dirs"]
-                    if "skills" not in dirs:continue
-                    if self.specs[rt]["format"]=="dsh" and not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*",name):
-                        issues.append({"rt":rt,"key":name,"text":"Skill 名称不符合 DeepSeek Harness 要求"});continue
-                    possible={root/name for group,root in dirs.items() if group.endswith("skills")}
-                    if possible & occupied:continue
-                    target=dirs["skills"]/name
-                    if self.reserved_target(target,snap):continue
-                    if target.exists() or target.is_symlink():
-                        issues.append({"rt":rt,"key":name,"text":"目标技能目录已存在，跳过分发"});continue
-                    occupied.add(target);missing.append((rt,target))
-                if not missing and len(sources)<2:continue
-                try:
-                    protected=snap[entries[0][0]]["protected_paths"]
-                    source=sorted(sources)[0];stamp=skill_tree(source,protected)
-                    if any(skill_tree(p,protected)!=stamp for p in sources if p!=source):raise ValueError("同名技能包内容不同")
-                    for rt,target in missing:
-                        ops.append({"rt":rt,"type":"Skill","key":name,"verb":"分发","copy":(source,target,stamp)})
-                except (OSError,ValueError) as err:issues.append({"rt":"*","key":name,"text":str(err)})
         token=secrets.token_urlsafe(20)
         now=time.monotonic()
         self.pending={k:v for k,v in list(self.pending.items())[-3:] if now-v[0]<=600}
@@ -865,8 +685,6 @@ class Manager:
         if not plan or time.monotonic()-plan[0]>600:raise ValueError("预览已过期，请重新同步")
         _,snap,ops=plan
         live=self.inspect() if ops else snap
-        eligible_sources={path.parent for rec in live.values() for path in rec.get("files",{}).values()
-                          if path.name.lower()=="skill.md"}
         live_commands={}
         for rec in live.values():
             for row in rec["rows"]:
@@ -892,28 +710,6 @@ class Manager:
                     if not args or live_commands.get(key)!={tuple(args)}:continue
                 mcp.append(op)
             if mcp:report(mcp,lambda:self.write_mcp(rt,r["cfg"],mcp))
-            for op in ops:
-                if op["rt"]!=rt or op["type"]=="MCP":continue
-                if "copy" in op:
-                    source,target,_=op["copy"]
-                    if source not in eligible_sources or self.reserved_target(target,live) or "files" not in live[rt]:continue
-                    if any(source in p.parents for p in live[rt]["protected_paths"]):continue
-                    report([op],lambda:copy_skill(*op["copy"]));continue
-                if op["key"] not in live[rt].get("files",{}):continue
-                def rename():
-                    key=op["key"];old=op["old"];path=r["files"][key]
-                    if not safe_file(path):raise ValueError("定义文件已移动")
-                    a=path.stat()
-                    if digest(canonical([key,old["enabled"],a.st_size,a.st_mtime_ns]).encode())!=old["rev"]:raise ValueError("定义文件已变更")
-                    dest=path.with_name(path.name.removesuffix(MARK)+("" if op["desired"]["enabled"] else MARK))
-                    # Link refuses to replace an existing destination on all platforms.
-                    if os.name=="nt":
-                        path.rename(dest);return
-                    os.link(path,dest)
-                    try:path.unlink()
-                    except OSError:
-                        dest.unlink();raise
-                report([op],rename)
         return {"done":done,"issues":errors,"runtimes":self.public(self.inspect())}
 
 
@@ -939,7 +735,7 @@ def configured_specs(home, custom_file):
             if fmt not in {"json","toml","open"}:raise ValueError("format 必须为 json、toml 或 open")
             root=resolve(item["root"])
             specs[rt]={"root":root,"config":resolve(item["config"]),"format":fmt,"name":item.get("name",rt),
-                       "dirs":{kind:root/kind for kind in ["skills","agents","commands","rules","hooks","plugins"]}}
+                       "dirs":{"plugins":root/"plugins"}}
     return specs
 
 def start_server(folder, specs, port=47635):
@@ -977,13 +773,11 @@ def start_server(folder, specs, port=47635):
                     detection=manager.detect()
                     if args.get("inventory") is True:
                         with manager.lock:
-                            known_skills={}
-                            detection["inventory"]=manager.public(manager.inspect(known_skills=known_skills))
-                            detection["hostSkillSignatures"]=known_skills
+                            detection["inventory"]=manager.public(manager.inspect())
                     return self.api(200,{"scope":"desktop",**detection})
                 with manager.lock:
                     if self.path=="/api/plan":
-                        value=manager.plan(args.get("edits",[]),args.get("share") is True,args.get("blocked",[]),args.get("skills") is True)
+                        value=manager.plan(args.get("edits",[]),args.get("share") is True,args.get("blocked",[]))
                     elif self.path=="/api/apply":
                         value=manager.apply(args["token"])
                     else:return self.api(404,{"error":"请求不存在"})

@@ -39,7 +39,7 @@ class RuntimeTests(unittest.TestCase):
                      ".dsh/profiles/web", ".qwen", ".vscode/extensions/saoudrizwan.claude-dev-test"):
             (self.home/path).mkdir(parents=True)
         self.assertTrue(all(r["status"]=="absent" for r in self.manager.inspect().values()))
-        self.assertFalse(self.manager.plan([],True,skills=True)["actions"])
+        self.assertFalse(self.manager.plan([],True)["actions"])
         self.install("antigravity")
         result = self.manager.inspect()
         self.assertEqual([r for r,v in result.items() if v["status"]=="ready"],["antigravity"])
@@ -69,9 +69,10 @@ class RuntimeTests(unittest.TestCase):
     def test_registered_user_plugins_and_host_defaults(self):
         self.install("codex","workbuddy")
         codex=self.specs["codex"];work=self.specs["workbuddy"]["root"];root=work/"plugins"
-        self.write(codex["config"],'[plugins."notes@team"]\nenabled = false\n[plugins."seed@openai-bundled"]\nenabled = true')
+        self.write(codex["config"],'[plugins."auto@team"]\nenabled = true\n[plugins."notes@team"]\nenabled = false\n[plugins."seed@openai-bundled"]\nenabled = true')
         for name,market in [("notes","team"),("seed","openai-bundled"),("uninstalled","team")]:
             self.write(codex["root"]/"plugins"/"cache"/market/name/"1"/".codex-plugin"/"plugin.json","{}")
+        self.write(codex["root"]/"plugins"/"cache"/"team"/"auto"/"1"/".codex-plugin"/"plugin.json",'{"source":"builtin"}')
         installed={}
         for name,market in [("notes","team"),("unknown","team"),("preset","team"),("seed","workbuddy-builtin")]:
             path=root/"cache"/market/name/"1"
@@ -100,20 +101,19 @@ class RuntimeTests(unittest.TestCase):
             if spec["config"] and rt!="deepseek":
                 self.write(spec["config"],"" if spec["format"]=="toml" else "{}")
         self.write(self.specs["workbuddy"]["config"],'{"mcpServers":{"portable":{"command":"fixture","args":["demo"]}}}')
-        skill=self.specs["workbuddy"]["dirs"]["skills"]/"demo"/"SKILL.md"
+        skill=(self.specs["workbuddy"]["root"]/"skills")/"demo"/"SKILL.md"
         self.write(skill,"---\nname: demo\ndescription: fixture\n---\nExample")
         mgr=m.Manager(self.specs)
-        p=mgr.plan([],True,skills=True)
+        p=mgr.plan([],True)
         self.assertTrue(all(r["status"]=="ready" for r in p["runtimes"]))
         self.assertEqual({a["rt"] for a in p["actions"] if a["type"]=="MCP"},
                          {rt for rt,s in self.specs.items() if s["config"] and rt!="workbuddy"})
         self.assertEqual(mgr.apply(p["token"])["issues"],[])
-        self.assertEqual(mgr.plan([],True,skills=True)["actions"],[])
+        self.assertEqual(mgr.plan([],True)["actions"],[])
         self.assertIn("portable",m.load_config(self.specs["cline-desktop"])["servers"])
         desktop=self.specs["deepseek"]["config"]
         self.assertEqual(desktop.parent.name,"desktop")
-        self.assertTrue((self.specs["deepseek"]["dirs"]["shared-skills"]/"demo"/"SKILL.md").is_file()
-                        or (self.specs["deepseek"]["dirs"]["skills"]/"demo"/"SKILL.md").is_file())
+        self.assertFalse((self.specs["deepseek"]["root"]/"skills"/"demo").exists())
         raw=desktop.read_text()
         self.assertIn(m.DSH_PLUGIN,raw)
         self.assertEqual(m.desktop_patch_parts(raw)[1]["portable"]["transport"],"stdio")
@@ -138,104 +138,44 @@ class RuntimeTests(unittest.TestCase):
         with patch.dict("sys.modules",{"yaml":None}):
             self.assertTrue(self.manager.inspect()["deepseek"]["issues"])
 
-    def test_deepseek_shared_flat_skills_and_unmanaged_patch(self):
+    def test_deepseek_skips_flat_skills_and_preserves_unmanaged_patch(self):
         self.install("deepseek")
         spec=self.specs["deepseek"]
         self.write(spec["config"],"mapping: unsupported\n")
-        self.write(spec["dirs"]["shared-skills"]/"quick.md","flat skill")
-        self.write(spec["dirs"]["skills"]/"junk"/"nested"/"SKILL.md","not a DSH skill")
-        r=self.manager.inspect()["deepseek"]
-        self.assertTrue(r["issues"])
-        self.assertEqual([(i["type"],i["name"]) for i in r["rows"]],[("Skill","quick")])
-        self.assertEqual(self.manager.plan([],True,skills=True)["actions"],[])
+        self.write(spec["root"]/"skills"/"quick.md","flat skill")
+        record=self.manager.inspect()["deepseek"]
+        self.assertTrue(record["issues"])
+        self.assertEqual(record["rows"],[])
+        self.assertEqual(self.manager.plan([],True)["actions"],[])
         self.assertEqual(spec["config"].read_text(),"mapping: unsupported\n")
 
-    def test_host_provenance_is_hidden_without_suppressing_user_copies(self):
-        roots=self.specs["workbuddy"]
-        seed=roots["dirs"]["skills"]/"supplied"/"notes"/"SKILL.md"
-        custom=roots["dirs"]["skills"]/"mine"/"notes"/"SKILL.md"
-        self.write(seed,"preinstalled")
-        self.write(custom,"my local copy")
-        self.write(roots["skill_index"],json.dumps({"results":[
-            {"filePath":str(seed),"source":"builtin"},{"filePath":str(custom),"source":"userSettings"}]}))
-        codex=self.specs["codex"]
-        self.write(codex["dirs"]["codex-skills"]/".system"/"factory"/"SKILL.md","system")
-        self.install("codex")
-        snap=self.manager.inspect()
-        self.assertEqual([r["key"] for r in snap["workbuddy"]["rows"]],["skills/mine/notes/SKILL.md"])
-        self.assertEqual(snap["codex"]["rows"],[])
-        self.assertNotIn("factory",[a["key"] for a in self.manager.plan([],True,skills=True)["actions"]])
-        stale={"rt":"workbuddy","type":"Skill","key":"skills/supplied/notes/SKILL.md","enabled":False,"rev":"old"}
-        self.assertEqual(self.manager.plan([stale],False)["issues"],[])
-        self.assertEqual(self.manager.plan([stale],False)["actions"],[])
-        self.assertEqual(seed.read_text(),"preinstalled")
-
-    def test_same_name_host_skill_protects_target_and_shared_destination(self):
-        codex=self.specs["codex"]
-        self.write(codex["dirs"]["codex-skills"]/".system"/"review"/"SKILL.md","factory")
-        self.write(self.specs["antigravity"]["dirs"]["skills"]/"review"/"SKILL.md","personal")
-        self.install("antigravity","codex")
-        self.specs["workbuddy"]["root"].mkdir()
-        p=self.manager.plan([],False,skills=True)
-        self.assertNotIn("codex",{a["rt"] for a in p["actions"]})
-        self.assertTrue(any(a["rt"]=="workbuddy" for a in p["actions"]))
-        self.assertEqual(self.manager.apply(p["token"])["issues"],[])
-        self.assertFalse((codex["dirs"]["skills"]/"review").exists())
-
-    def test_shared_host_copy_is_hidden_and_cannot_be_distributed(self):
-        self.install("codex","deepseek","workbuddy")
-        shared=self.specs["codex"]["dirs"]["skills"]
-        self.specs["deepseek"]["dirs"]["shared-skills"]=shared
-        seed=self.home/".cursor"/"skills-cursor"/"review"/"SKILL.md"
-        alias=shared/"review"/"SKILL.md"
-        self.write(alias,"factory\n")
-        mgr=self.manager
-        old=mgr.plan([],False,skills=True)
-        self.assertTrue(old["actions"])
-        self.write(self.specs["workbuddy"]["dirs"]["skills"]/"review"/"SKILL.md","independent")
-        seed.parent.mkdir(parents=True)
-        seed.write_bytes(b"factory\r\n")
-        signatures={}
-        snap=mgr.inspect(known_skills=signatures)
-        self.assertIn("review",signatures)
-        self.assertIn("skills/review/SKILL.md",snap["codex"]["excluded"])
-        self.assertIn("shared-skills/review/SKILL.md",snap["deepseek"]["excluded"])
-        self.assertIn(str(alias),snap["deepseek"]["excludedSkillFiles"])
-        self.assertFalse(snap["codex"]["rows"])
-        self.assertTrue(any(r["name"]=="review" for r in snap["workbuddy"]["rows"]))
-        self.assertFalse(mgr.plan([],False,skills=True)["actions"])
-        self.assertFalse(mgr.apply(old["token"])["done"])
-        self.assertTrue(alias.is_file())
-
-    def test_source_becoming_builtin_cancels_pending_copy_and_rename(self):
-        work=self.specs["workbuddy"]
-        other=self.specs["opencode"]
-        self.install("opencode")
-        source=work["dirs"]["skills"]/"demo"/"SKILL.md"
-        self.write(source,"user")
-        p=self.manager.plan([],False,skills=True)
-        row=self.manager.inspect()["workbuddy"]["rows"][0]
-        rename=self.manager.plan([{**row,"rt":"workbuddy","enabled":False}],False)
-        self.write(work["skill_index"],json.dumps({"results":[{"source":"builtin","filePath":str(source)}]}))
-        for plan in (p,rename):
-            self.assertTrue(plan["actions"])
-            self.assertEqual(self.manager.apply(plan["token"])["done"],[])
-        self.assertTrue(source.is_file())
-        self.assertFalse((other["dirs"]["skills"]/"demo").exists())
-
-    def test_shared_alias_and_outside_index(self):
-        wb=self.specs["workbuddy"]
-        shared=self.specs["codex"]["dirs"]["skills"]
-        factory=shared/"factory"/"SKILL.md"
-        external=self.home/"app"/"skills"/"notes"/"SKILL.md"
-        self.write(factory,"host")
-        self.write(self.specs["antigravity"]["dirs"]["skills"]/"notes"/"SKILL.md","user")
-        self.install("codex","antigravity")
-        self.write(wb["skill_index"],json.dumps({"results":[{"source":"builtin","filePath":str(p)} for p in (external,factory)]}))
-        plan=self.manager.plan([],False,skills=True)
-        self.assertFalse(any(a["key"]=="factory" or a["rt"]=="workbuddy" for a in plan["actions"]))
-        self.assertEqual(self.manager.apply(plan["token"])["issues"],[])
-        self.assertFalse((wb["dirs"]["skills"]/"notes").exists())
+    def test_only_plugin_packages_and_mcp_enter_the_inventory(self):
+        self.install("antigravity")
+        root = self.specs["antigravity"]["root"]
+        files = {
+            "plugins/team/.antigravity-plugin/plugin.json": "{}",
+            "plugins/team/skills/bundled/SKILL.md": "# Bundled",
+            "plugins/team/hooks/hooks.json": "{}",
+            "plugins/preset/plugin.json": '{"source":"builtin"}',
+            "skills/personal/SKILL.md": "# Personal",
+            "commands/hello.md": "# Hello",
+            "agents/example.md": "# Agent",
+            "rules/example.md": "# Rule",
+            "hooks/hooks.json": "{}",
+            "mcp_config.json": '{"mcpServers":{"demo":{"command":"sample"}}}',
+        }
+        for path, contents in files.items():
+            self.write(root/path, contents)
+        self.assertEqual({(r["type"],r["name"]) for r in self.manager.inspect()["antigravity"]["rows"]},
+                         {("Plugin","team"),("MCP","demo")})
+        stale = [{"rt":"antigravity", "type":kind, "key":key, "enabled":False} for kind,key in [
+            ("Plugin","plugins/team/.antigravity-plugin/plugin.json"),("Skill","skills/personal/SKILL.md"),
+            ("Command","commands/hello.md"),("Hook","hooks/hooks.json"),("Agent","agents/example.md"),
+            ("Rule","rules/example.md")]]
+        plan = self.manager.plan(stale,True)
+        self.assertEqual(self.manager.apply(plan["token"])["done"],[])
+        for path, contents in files.items():
+            self.assertEqual((root/path).read_text(), contents)
 
     def test_builtin_mcp_is_never_a_source_or_a_target(self):
         self.install("antigravity","cline-desktop")
@@ -270,19 +210,6 @@ class RuntimeTests(unittest.TestCase):
         self.specs["codex"]["markers"][0].unlink()
         self.assertFalse(self.manager.apply(plan["token"])["done"])
         self.assertFalse(self.specs["codex"]["config"].exists())
-
-    def test_user_package_cannot_carry_a_nested_preset(self):
-        skill=self.specs["workbuddy"]["dirs"]["skills"]/"personal"
-        self.write(skill/"SKILL.md","user")
-        embedded=skill/"payload"/"factory"/"SKILL.md"
-        self.write(embedded,"factory")
-        self.write(self.specs["workbuddy"]["skill_index"],json.dumps({"results":[{"source":"builtin","filePath":str(embedded)}]}))
-        dest=self.specs["opencode"]["root"]
-        self.install("opencode")
-        p=self.manager.plan([],False,skills=True)
-        self.assertEqual(p["actions"],[])
-        self.assertTrue(p["issues"])
-        self.assertFalse((dest/"skills"/"personal").exists())
 
 
 if __name__=="__main__":

@@ -15,15 +15,15 @@ run('nativeToken="test"');
 const row={type:"MCP",name:"filesystem",key:"filesystem",enabled:true,config:{command:"node"},rev:"first"};
 const runtime={id:"workbuddy",name:"WorkBuddy",platform:"desktop",status:"ready",issues:[],rows:[row],format:"json"};
 report={token:"first-token",actions:[],issues:[],runtimes:[runtime]};
-await run("runSync()");assert.equal(run("db.active"),"personal");assert.equal(run("space().entries.length"),1);assert.match(node("#dialog").innerHTML,/id="syncSkills"/);
+await run("runSync()");assert.equal(run("db.active"),"personal");assert.equal(run("space().entries.length"),1);assert.doesNotMatch(node("#dialog").innerHTML,/syncSkills|Skill 包/);
 assert.equal(run("space().entries[0].bindings[0].native.rev"),"first");
 run('change(s=>{s.entries[0].bindings[0].enabled=false},"testing")');
 report={...report,actions:[{rt:"workbuddy",type:"MCP",key:"filesystem",verb:"停用"}]};
 await run("runSync()");assert.equal(calls.at(-1)[1].edits[0].rev,"first");assert.equal(calls.at(-1)[1].blocked.length,1);assert.equal(run("space().entries[0].bindings[0].enabled"),false);assert.match(node("#dialog").innerHTML,/应用全部 1/);
 report={done:[{rt:"workbuddy",type:"MCP",key:"filesystem"}],runtimes:[{...runtime,rows:[]}],issues:[]};
 await run("runSync(true)");assert.equal(calls.at(-1)[0],"/api/apply");assert.equal(run("space().entries[0].bindings[0].native.rev"),"absent");
-run('change(s=>{s.entries[0].bindings[0].enabled=true},"testing")');report={token:"second",actions:[],issues:[],runtimes:[{...runtime,rows:[]}]};await run("runSync(false,true,true)");
-assert.equal(calls.at(-1)[1].edits[0].rev,"absent");assert.equal(calls.at(-1)[1].skills,true);await run("runSync()");assert.equal(calls.at(-1)[1].share,true);
+run('change(s=>{s.entries[0].bindings[0].enabled=true},"testing")');report={token:"second",actions:[],issues:[],runtimes:[{...runtime,rows:[]}]};await run("runSync(false,true)");
+assert.equal(calls.at(-1)[1].edits[0].rev,"absent");assert.equal(calls.at(-1)[1].skills,undefined);await run("runSync()");assert.equal(calls.at(-1)[1].share,true);
 report={...report,runtimes:[{...runtime,rows:[{...row,rev:"remote2",config:{command:"changed"}}]}],issues:[{rt:"workbuddy",key:"filesystem",text:"本机与工作区同时发生变化"}]};await run("runSync()");assert.equal(run("space().entries[0].bindings[0].config.command"),"node");assert.match(node("#dialog").innerHTML,/采用本机版本/);await run("adoptNativeChanges()");assert.equal(run("space().entries[0].bindings[0].config.command"),"changed");
 assert.equal(run('unpack(localStorage.getItem(key)).spaces.personal.entries[0].bindings[0].native.rev'),"remote2");
 run('localStorage.setItem("modu.quick-sync.v1","yes");change(s=>{s.entries[0].bindings[0].enabled=false},"local")');
@@ -37,9 +37,11 @@ assert.deepEqual(calls.slice(before).map(x=>x[0]),["/api/plan"]);
 assert.match(node("#dialog").innerHTML,/新版|本版启动器/);
 // A fresh page, opened by the launcher, must detect automatically with no sync or workspace write.
 const bootData=new Map([["modu.quick-sync.v1","yes"]]),bootCalls=[];
-const oldPersonal={runtimes:[{id:"workbuddy",name:"WorkBuddy"}],entries:[{id:"keep",name:"Personal",type:"Skill",bindings:[{runtime:"workbuddy",enabled:true}]}],log:[]};
-const storageKey="modu.workspace.desktop.v1";
-bootData.set(storageKey,JSON.stringify({schema:1,active:"demo",spaces:{demo:{entries:["obsolete"]},personal:oldPersonal}}));
+const oldPersonal={runtimes:[{id:"workbuddy",name:"WorkBuddy"}],entries:[{id:"keep",name:"Personal",type:"MCP",bindings:[{runtime:"workbuddy",enabled:true}]}],log:[]};
+oldPersonal.entries.push({id:"archived",name:"Old Skill",type:"Skill",bindings:[{runtime:"workbuddy",enabled:true}]});
+const storageKey="modu.workspace.extensions.v2";
+bootData.set("modu.distribution.v1",JSON.stringify({skills:true}));
+bootData.set("modu.workspace.desktop.v1",JSON.stringify({schema:1,active:"demo",spaces:{demo:{entries:["obsolete"]},personal:oldPersonal}}));
 const boot=vm.createContext({...c,document:c.document,location:{protocol:"http:",hostname:"127.0.0.1",hash:"#modu=test",pathname:"/"},URLSearchParams,
   history:{replaceState(){}},sessionStorage:{getItem(){},setItem(){}},localStorage:{getItem:k=>bootData.get(k)??null,setItem:(k,v)=>bootData.set(k,v)},
   fetch:async (url,init)=>{bootCalls.push(url);assert.equal(JSON.parse(init.body).inventory,true);return {ok:true,json:async()=>({scope:"desktop",warnings:[],inventory:[runtime],runtimes:[
@@ -52,6 +54,7 @@ assert.deepEqual(bootCalls,["/api/detect"]);
 assert.deepEqual(Object.keys(JSON.parse(bootData.get(storageKey)).spaces),["personal"]);
 assert.equal(JSON.parse(bootData.get(storageKey)).spaces.personal.entries[0].id,"keep");
 assert.equal(JSON.parse(bootData.get(storageKey)).spaces.personal.entries.length,1);
+assert.equal(JSON.parse(bootData.get("modu.workspace.desktop.v1")).spaces.personal.entries.length,2);
 assert.match(node("#results").innerHTML,/filesystem/);
 assert.equal(vm.runInContext('space().entries.filter(e=>e.name==="filesystem").length',boot),1);
 assert.match(vm.runInContext('environmentStrip()',boot), /<strong>发现 1 个桌面应用<\/strong>/);
