@@ -30,6 +30,7 @@ import plistlib
 from pathlib import Path
 import re
 import secrets
+import shutil
 import socket
 import stat
 import subprocess
@@ -811,6 +812,16 @@ def workbuddy_reserved(registry):
             for field in ("builtInMarketPlugins","builtInMarketPluginsMerge")
             for row in registry.get(field,[])}
 
+
+def github_local_server():
+    binary = shutil.which("github-mcp-server")
+    if binary:
+        return {"command":str(Path(binary).resolve()),"args":["stdio"],"kind":"binary"}
+    docker = shutil.which("docker")
+    if docker:
+        return {"command":str(Path(docker).resolve()),"args":["run","--rm","-i","ghcr.io/github/github-mcp-server"],"kind":"docker"}
+    return None
+
 def github_targets(manager, detected):
     targets = []
     for row in detected:
@@ -912,7 +923,8 @@ def start_server(folder, specs, port=47635):
                             detection["inventory"]=manager.public(manager.inspect())
                     detection["githubPlugin"] = {
                         "targets": github_targets(manager,detection["runtimes"]),
-                        "hasCredential": bool(os.environ.get("MODU_GITHUB_PAT"))}
+                        "hasCredential": bool(os.environ.get("MODU_GITHUB_PAT")),
+                        "localServer": github_local_server()}
                     return self.api(200,{"scope":"desktop",**detection})
                 if self.path=="/api/github-launch":
                     results=launch_github_hosts(manager,args)

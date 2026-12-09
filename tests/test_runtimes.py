@@ -135,7 +135,7 @@ class RuntimeTests(unittest.TestCase):
             self.assertNotIn(token,json.dumps(results))
             self.assertEqual(m.os.environ["GITHUB_PAT_TOKEN"],"old")
             launch.reset_mock()
-            for hosts in ([],["workbuddy","workbuddy"],["custom"]):
+            for hosts in ([],["workbuddy","workbuddy"],["custom"],["antigravity"],["claude-desktop"],["zcode"],["deepseek"]):
                 with self.assertRaises(ValueError):m.launch_github_hosts(self.manager,{"hosts":hosts,"pat":token})
             with self.assertRaises(ValueError):m.launch_github_hosts(self.manager,{"hosts":["codex"],"pat":"invalid"})
             launch.assert_not_called()
@@ -143,6 +143,28 @@ class RuntimeTests(unittest.TestCase):
                 {"builtInMarketPlugins":[{"name":"github","marketplaceName":"codebuddy-plugins-official"}]}))
             self.assertFalse(m.launch_github_hosts(self.manager,{"hosts":["workbuddy"],"pat":token})[0]["started"])
             launch.assert_not_called()
+
+    def test_github_stdio_offers_and_host_configs(self):
+        tools = {name:str((self.home/name).resolve()) for name in ("github-mcp-server","docker")}
+        with patch.object(m.shutil,"which",side_effect=tools.get):
+            self.assertEqual(m.github_local_server(),{"command":tools["github-mcp-server"],"args":["stdio"],"kind":"binary"})
+            del tools["github-mcp-server"]
+            server = m.github_local_server()
+            self.assertEqual(server,{"command":tools["docker"],"args":["run","--rm","-i","ghcr.io/github/github-mcp-server"],"kind":"docker"})
+            tools.clear()
+            self.assertIsNone(m.github_local_server())
+        hosts = ("claude-desktop","deepseek","zcode","cline-desktop","opencode")
+        self.install(*hosts)
+        config = {k:server[k] for k in ("command","args")}
+        edits = [{"rt":rt,"type":"MCP","key":"github","rev":"absent","enabled":True,"portableInput":True,"config":config}
+                 for rt in hosts]
+        plan = self.manager.plan(edits,False)
+        self.assertEqual(set(hosts),{a["rt"] for a in plan["actions"]})
+        self.assertFalse(self.manager.apply(plan["token"])["issues"])
+        inventory = self.manager.inspect()
+        for rt in hosts:
+            row = next(r for r in inventory[rt]["rows"] if r["key"]=="github")
+            self.assertEqual(m.portable(row["config"],inventory[rt]["format"]),[config["command"],*config["args"]])
 
     def test_registered_user_plugins_and_host_defaults(self):
         self.install("codex","workbuddy")

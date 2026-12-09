@@ -231,7 +231,7 @@ function manualMcpForm(hosts,target){
   '<label class="field">启动参数（每行一个，可选）<textarea name="args" rows="2" spellcheck="false" placeholder="例如 /path/to/server.js"></textarea></label></div>'+
   '<label id="manualRemote" class="field" hidden>服务地址<input name="url" type="url" disabled placeholder="https://example.com/mcp" spellcheck="false"></label>'+
   '<div class="field">目标运行环境<div class="checks">'+checks+'</div></div>'+
-  '<p class="hint">保存后点击「同步所有运行环境」写入配置。GitHub 可从「官方宿主插件」打开安装入口。</p>'+formActions("保存 MCP 配置")+'</form>';
+  '<p class="hint">保存后点击「同步所有运行环境」写入配置。GitHub 可从「GitHub 官方扩展」选择安装方式。</p>'+formActions("保存 MCP 配置")+'</form>';
 }
 function switchManualTransport(form){
  const remote=form.elements.transport.value==="http";
@@ -264,6 +264,10 @@ function saveManualMcp(form){
    if(!config)throw Error(rtName(rt)+" 仅支持手动添加本地命令。");
    return {runtime:rt,enabled:true,key:name,config,...(remote?{configFormat:"native"}:{})};
  });
+ saveMcpBindings(name,bindings);
+}
+function saveMcpBindings(name,bindings){
+ const targets=bindings.map(binding=>binding.runtime);
  change(s=>{
    for(const rt of targets){
      if(s.entries.some(e=>e.type==="MCP"&&e.bindings.some(b=>b.runtime===rt&&b.key===name)))throw Error(rtName(rt)+" 已有同名 MCP 服务。请在扩展详情中编辑配置。");
@@ -338,31 +342,82 @@ const githubHosts={
  codex:{market:"openai-curated",url:"codex://plugins/install/github?marketplace=openai-curated",link:"打开官方安装页",
    hint:"API Key 登录模式支持共享 PAT。使用 ChatGPT 登录时，请在 Codex 中授权 GitHub 连接器。"},
  workbuddy:{market:"codebuddy-plugins-official",url:"workbuddy://plugin-market/github%40codebuddy-plugins-official",link:"打开官方安装页",
-   hint:"选择 codebuddy-plugins-official 中的 GitHub 插件。旧版可在插件市场中搜索 GitHub。"}
+   hint:"选择 codebuddy-plugins-official 中的 GitHub 插件。旧版可在插件市场中搜索 GitHub。"},
+ antigravity:{url:"antigravity://customizations/marketplaces",link:"打开官方插件市场",
+   hint:"在 Marketplace 中搜索 GitHub，点击 Add，按宿主提示授权。"}
 };
+function githubPreset(rt){
+ const report=inventoryReports?.get(rt);
+ return report?.excludedMcp?.some(key=>key.toLowerCase()==="github")||
+   report?.excluded?.some(path=>path.toLowerCase().startsWith("plugins/github/"));
+}
+function githubRoutes(){
+ const targets=new Map((githubPlugin?.targets||[]).map(t=>[t.id,t]));
+ return listedEnvironments().flatMap(rt=>{
+   if(githubPreset(rt.id))return [];
+   if(rt.id==="codex"||rt.id==="workbuddy"){
+     const target=targets.get(rt.id);
+     return target?[{rt,host:githubHosts[rt.id],canLaunch:target.canLaunch}]:[];
+   }
+   if(rt.id==="antigravity"&&detectedEnvironments.get(rt.id)?.status==="installed")return [{rt,host:githubHosts.antigravity}];
+   return [{rt}];
+ });
+}
+function githubMcpStatus(rt){
+ const unavailable=targetUnavailable(rt);
+ if(unavailable)return unavailable;
+ const namedGithub=b=>typeof b.key==="string"&&b.key.toLowerCase()==="github";
+ if(inventoryReports?.get(rt)?.rows?.some(row=>row.type==="MCP"&&namedGithub(row)))return "已有同名 MCP，可在扩展库查看配置";
+ if(space().entries.some(e=>e.type==="MCP"&&e.bindings.some(b=>b.runtime===rt&&namedGithub(b))))return "工作区已有同名 MCP，可查看同步计划";
+ if(!Object.hasOwn(githubPlugin||{},"localServer"))return "请重启新版 Modu 启动器以检测 GitHub MCP";
+ if(!githubPlugin?.localServer)return "请先安装 GitHub 官方服务程序或 Docker，再重新检测";
+ return "";
+}
+function stageGithubMcp(form){
+ const selected=Array.from(form.querySelectorAll('input[name="githubMcpHost"]:checked'),el=>el.value);
+ const allowed=new Set(githubRoutes().filter(r=>!r.host).map(r=>r.rt.id));
+ if(!selected.length)throw Error("请选择要配置 GitHub MCP 的桌面宿主。");
+ for(const rt of selected){
+   if(!allowed.has(rt))throw Error("目标不支持此安装方式。");
+   const reason=githubMcpStatus(rt);if(reason)throw Error(rtName(rt)+"："+reason);
+ }
+ const {command,args}=githubPlugin.localServer;
+ saveMcpBindings("github",selected.map(runtime=>({runtime,key:"github",enabled:true,config:{command,args:[...args]}})));
+}
 function githubPluginPanel(target){
  if(!githubPlugin)return '<p class="hint">请重新运行新版 Modu 启动器后检测桌面应用。</p>';
- const hosts=githubPlugin.targets.filter(t=>Object.hasOwn(githubHosts,t.id)&&foundEnvironment(t.id));
- if(!hosts.length)return '<p class="hint">暂无可安装该插件的桌面宿主。</p>';
- const rows=hosts.map(t=>{
-   const host=githubHosts[t.id],rt=listedEnvironments().find(r=>r.id===t.id);
-   const report=inventoryReports?.get(t.id),key="plugins/github@"+host.market;
-   const installed=report?.rows?.some(r=>r.type==="Plugin"&&r.key===key);
+ const routes=githubRoutes();
+ if(!routes.length)return '<p class="hint">暂无可安装 GitHub 扩展的桌面宿主。</p>';
+ const rows=routes.filter(r=>r.host).map(({rt,host})=>{
+   const report=inventoryReports?.get(rt.id),key="plugins/github@"+host.market;
+   const installed=report?.rows?.some(r=>r.type==="Plugin"&&(host.market?r.key===key:r.name?.toLowerCase()==="github"));
    return '<div class="official-host"><div class="bind-row"><strong class="inline">'+rtIcon(rt)+esc(rt.name)+'</strong>'+
      '<a href="'+host.url+'" class="textbutton">'+host.link+'</a></div>'+
      (installed?'<span class="small">已检测到安装记录</span>':'')+'<p class="hint">'+host.hint+
-     (t.id==="workbuddy"?' <a href="workbuddy://plugin-market">浏览市场</a>':'')+'</p></div>';
+     (rt.id==="workbuddy"?' <a href="workbuddy://plugin-market">浏览市场</a>':'')+'</p></div>';
  }).join("");
- const choices=hosts.filter(t=>t.canLaunch).map(t=>'<label><input type="checkbox" name="githubHost" value="'+esc(t.id)+'" '+
-   (t.id===target?"checked":"")+'>'+esc(rtName(t.id))+'</label>').join("");
- return '<h3>GitHub</h3><p class="hint">在所选桌面应用的官方安装页确认安装，返回后可重新检测。</p>'+
-  rows+button("github-refresh","重新检测安装记录","search","outline")+
+ const local=routes.filter(r=>!r.host);
+ const checks=local.map(({rt})=>{
+   const reason=githubMcpStatus(rt.id);
+   return '<label><input type="checkbox" name="githubMcpHost" value="'+esc(rt.id)+'" '+
+     (reason?'disabled':rt.id===target?'checked':'')+'>'+rtIcon(rt)+esc(rt.name)+(reason?' · '+esc(reason):'')+'</label>';
+ }).join("");
+ const server=githubPlugin.localServer;
+ const localInfo=!Object.hasOwn(githubPlugin,"localServer")?"新版启动器可检测 GitHub MCP Server 和 Docker。":
+   server?.kind==="docker"?"使用 GitHub 官方容器镜像。请先启动 Docker，首次调用时按 GitHub 设备码提示授权。":
+   server?.kind==="binary"?"使用本机 GitHub MCP Server（官方 1.5.0 及以上版本支持 OAuth）。首次调用时按浏览器提示授权。":
+   '可从 <a href="https://github.com/github/github-mcp-server/releases" target="_blank" rel="noopener noreferrer">GitHub 官方发布页</a> 获取 github-mcp-server，并将其加入 PATH。';
+ const mcp=local.length?'<form id="githubMcpForm"><h3>GitHub 官方 MCP</h3><p class="hint">'+localInfo+
+   ' 各服务进程独立授权。</p><div class="checks">'+checks+'</div>'+
+   (local.some(({rt})=>!githubMcpStatus(rt.id))?'<button type="submit" class="outline">将配置加入工作区</button><p class="small">随后点击「同步所有运行环境」写入所选宿主。</p>':'')+'</form>':'';
+ const choices=routes.filter(t=>t.canLaunch).map(({rt})=>'<label><input type="checkbox" name="githubHost" value="'+esc(rt.id)+'" '+
+   (rt.id===target?"checked":"")+'>'+esc(rt.name)+'</label>').join("");
+ return (rows?'<h3>GitHub 宿主插件</h3>'+rows:'')+mcp+button("github-refresh","重新检测安装记录","search","outline")+
   (choices?'<form id="githubCredentialForm"><h3>使用同一 GitHub 凭证</h3><p class="hint">先完全退出所选应用，再用同一个个人访问令牌（PAT）启动。令牌会提供给所选应用及其子进程。</p>'+
    '<div class="checks">'+choices+'</div><label class="field">GitHub PAT<input type="password" name="pat" autocomplete="off" spellcheck="false" '+
    (githubPlugin.hasCredential?'placeholder="留空使用启动器的 MODU_GITHUB_PAT"':'required placeholder="github_pat_… 或 ghp_…"')+'></label>'+
    '<p class="small">手动输入仅用于本次启动。以后要复用，可为 Modu 启动器设置 MODU_GITHUB_PAT。</p>'+
-   '<button type="submit" class="primary">用此凭证启动所选宿主</button><p role="status" id="githubResult"></p></form>':
-   '<p class="hint">已找到安装入口，尚未定位到可携带 PAT 启动的桌面程序。</p>');
+   '<button type="submit" class="primary">用此凭证启动所选宿主</button><p role="status" id="githubResult"></p></form>':'');
 }
 async function launchGithub(form){
  const hosts=Array.from(form.querySelectorAll('input[name="githubHost"]:checked'),el=>el.value);
@@ -385,8 +440,8 @@ function addModal(chosen=""){
  }
  const target=hosts.find(r=>r.id===(chosen||runtime))?.id||hosts[0].id;
  const method=(id,label,active)=>'<button type="button" id="method-'+id+'" class="tab'+(active?' current':'')+'" data-act="add-method" data-id="'+id+'" aria-pressed="'+active+'" aria-controls="panel-'+id+'">'+label+'</button>';
- const offerOfficial=githubPlugin?githubPlugin.targets.some(t=>Object.hasOwn(githubHosts,t.id)&&foundEnvironment(t.id)):hosts.some(r=>Object.hasOwn(githubHosts,r.id));
- modal("添加扩展",'<div class="tabrow" role="group" aria-label="添加方式">'+method("manual","手动配置 MCP",true)+method("file","从文件导入",false)+(offerOfficial?method("official","官方宿主插件",false):"")+'</div>'+
+ const offerOfficial=githubPlugin?githubRoutes().length>0:hosts.length>0;
+ modal("添加扩展",'<div class="tabrow" role="group" aria-label="添加方式">'+method("manual","手动配置 MCP",true)+method("file","从文件导入",false)+(offerOfficial?method("official","GitHub 官方扩展",false):"")+'</div>'+
   '<section id="panel-manual" aria-labelledby="method-manual">'+manualMcpForm(hosts,target)+'</section>'+
   '<section id="panel-file" aria-labelledby="method-file" hidden>'+fileImportPanel(hosts,target)+'</section>'+(offerOfficial?'<section id="panel-official" aria-labelledby="method-official" hidden>'+githubPluginPanel(chosen||runtime)+'</section>':""));
  const all=$("#importAll");
@@ -555,6 +610,7 @@ document.addEventListener("submit",e=>{
  e.preventDefault();const form=e.target;
  try{
  if(form.id==="githubCredentialForm"){launchGithub(form).catch(problem);return}
+ if(form.id==="githubMcpForm"){stageGithubMcp(form);return}
  if(form.id==="manualMcpForm")saveManualMcp(form);
  if(form.id==="editForm")saveEdit(form);
  if(form.id==="configForm"){

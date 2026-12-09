@@ -167,7 +167,7 @@ assert.match(run("results(); toggleHtml(space().entries[0],space().entries[0].bi
 assert.ok(run('unpack(localStorage.getItem(key)).spaces.personal.entries.length')>0);
 run('githubPlugin={targets:[{id:"codex",canLaunch:true},{id:"workbuddy",canLaunch:true}],hasCredential:false};addModal("codex")');
 const officialPanel=el("#dialog").innerHTML;
-assert.match(officialPanel,/官方宿主插件/);
+assert.match(officialPanel,/GitHub 官方扩展/);
 assert.ok(officialPanel.includes("codex://plugins/install/github?marketplace=openai-curated"));
 assert.ok(officialPanel.includes("workbuddy://plugin-market/github%40codebuddy-plugins-official"));
 assert.match(officialPanel,/name="githubHost" value="codex" checked/);
@@ -179,5 +179,27 @@ run('nativeRequest=async(route,body)=>{assert.equal(route,"github-launch");asser
 await run('launchGithub(githubForm)');
 assert.equal(patField.value,"");assert.match(statusGit.textContent,/启动失败/);assert.equal(submitGit.disabled,false);
 assert.ok(!run("JSON.stringify(db)").includes(samplePat));
+run('detectedEnvironments=new Map(["codex","workbuddy","antigravity","deepseek","claude-desktop","zcode"].map(id=>[id,{id,status:"installed"}]));inventoryReports=new Map([...detectedEnvironments.keys()].map(id=>[id,{status:"ready",format:"json",rows:[],issues:[]}]));githubPlugin.localServer={kind:"binary",command:"/example/github-mcp-server",args:["stdio"]};addModal("deepseek")');
+const six=el("#dialog").innerHTML;
+assert.ok(six.includes("antigravity://customizations/marketplaces"));
+assert.match(six,/name="githubMcpHost" value="deepseek" checked/);
+for(const host of ["claude-desktop","zcode"])assert.ok(six.includes('name="githubMcpHost" value="'+host+'"'));
+assert.doesNotMatch(six,/name="githubHost" value="(deepseek|claude-desktop|zcode|antigravity)"|Cline Desktop|OpenCode Desktop/);
+const mcpForm=(...hosts)=>({querySelectorAll:()=>hosts.map(value=>({value}))});
+ctx.multiGithub=mcpForm("deepseek","claude-desktop");
+run("stageGithubMcp(multiGithub)");
+assert.deepEqual([...run('editsForNative(space()).edits.filter(e=>e.key==="github")')].map(e=>[e.rt,e.portableInput,[...e.config.args],e.config.command]),
+ [["deepseek",true,["stdio"],"/example/github-mcp-server"],["claude-desktop",true,["stdio"],"/example/github-mcp-server"]]);
+const beforeDuplicate=run("JSON.stringify(space())");
+assert.throws(()=>run("stageGithubMcp(multiGithub)"),/同名/);
+assert.equal(run("JSON.stringify(space())"),beforeDuplicate);
+run('detectedEnvironments.delete("codex");detectedEnvironments.delete("workbuddy");githubPlugin.targets=[];inventoryReports.get("zcode").readOnly="共享配置只读";inventoryReports.get("deepseek").excludedMcp=["github"];addModal()');
+assert.match(el("#dialog").innerHTML,/id="method-official"/);
+assert.match(el("#dialog").innerHTML,/name="githubMcpHost" value="zcode" disabled/);
+assert.doesNotMatch(el("#dialog").innerHTML,/name="githubMcpHost" value="deepseek"|id="githubCredentialForm"/);
+ctx.fakeGithub=mcpForm("codex");
+assert.throws(()=>run("stageGithubMcp(fakeGithub)"),/不支持/);
+run('inventoryReports.get("zcode").readOnly="";githubPlugin.localServer=null;addModal()');
+assert.match(el("#dialog").innerHTML,/请先安装 GitHub 官方服务程序或 Docker/);
 console.log("PASS workspace migration, extension scope, filtering, persistence, MCP export/diff and plugin manifests");
 })().catch(e=>{console.error(e);process.exitCode=1});
