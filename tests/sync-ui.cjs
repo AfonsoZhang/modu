@@ -11,6 +11,10 @@ assert.match(node("#main").innerHTML,/同步所有运行环境/);
 assert.match(run("stats()"),/扩展总数<\/small><strong>—/);
 assert.doesNotMatch(node("#side").innerHTML,/nav-count/);
 assert.doesNotMatch(node("#results").innerHTML,/共 0 个扩展/);
+assert.match(node("#main").innerHTML,/恢复工作区备份/);
+await run('action({dataset:{act:"add"}})');
+assert.match(node("#dialog").innerHTML,/选择备份文件/);
+assert.doesNotMatch(node("#dialog").innerHTML,/editForm|add-method/);
 await run("runSync()");assert.match(node("#dialog").innerHTML,/下载本机启动器/);
 await run('action({dataset:{act:"detect"}})');assert.match(node("#dialog").innerHTML,/Start-Modu.cmd/);
 assert.equal(calls.length,0);
@@ -77,7 +81,7 @@ inBoot('change(s=>s.entries[0].bindings.push({runtime:"cline-desktop",enabled:tr
 assert.doesNotMatch(node("#results").innerHTML+node("#dialog").innerHTML,/Cline Desktop/);
 await inBoot('action({dataset:{act:"toggle",id:"keep"}})');
 assert.equal(inBoot('entry("keep").bindings.find(b=>b.runtime==="cline-desktop").enabled'),true);
-for(const cmd of ['editModal(entry("keep"))','importModal()','exportModal()']){
+for(const cmd of ['editModal(entry("keep"))','addModal()','exportModal()']){
  inBoot(cmd);assert.match(node("#dialog").innerHTML,/WorkBuddy/);assert.doesNotMatch(node("#dialog").innerHTML,/Cline Desktop/);
 }
 inBoot('detectedEnvironments=new Map([["workbuddy",{id:"workbuddy",status:"profile"}],["cline-desktop",{id:"cline-desktop",status:"unknown"}]]);render()');

@@ -85,7 +85,7 @@ function toggleHtml(e,bs,rt=""){
 function selectBox(id,label,options,value,g){
  return '<div class="select-wrap">'+icon(g,15)+'<select id="'+id+'" aria-label="'+label+'">'+options.map(([v,t])=>'<option value="'+esc(v)+'" '+(v===value?"selected":"")+'>'+esc(t)+'</option>').join("")+'</select><span class="chev">'+icon("down",13)+'</span></div>';
 }
-function hero(){return '<section class="hero"><div class="herotext"><h1>扩展管理</h1><p>查看桌面 Agent 的宿主插件，同步独立配置的 MCP 服务。</p><div class="hero-actions">'+button("sync-all","同步所有运行环境","sync","primary")+(managedEnvironments().length?button("add","添加扩展","plus"):"")+button("import","导入配置","upload","ghost")+'</div></div><img class="hero-art" src="./stack.svg" alt=""></section>'}
+function hero(){return '<section class="hero"><div class="herotext"><h1>扩展管理</h1><p>查看桌面 Agent 的宿主插件，同步独立配置的 MCP 服务。</p><div class="hero-actions">'+button("sync-all","同步所有运行环境","sync","primary")+(managedEnvironments().length?button("add","添加扩展","plus"):button("add","恢复工作区备份","upload","ghost"))+'</div></div><img class="hero-art" src="./stack.svg" alt=""></section>'}
 function listSkeleton(){
  const filteredByRuntime=visibleEntries().filter(e=>bindingsFor(e).length);
  const types=[...new Set(filteredByRuntime.map(e=>e.type))].sort((a,b)=>(TYPE_NAMES.includes(a)?TYPE_NAMES.indexOf(a):99)-(TYPE_NAMES.includes(b)?TYPE_NAMES.indexOf(b):99));
@@ -100,7 +100,7 @@ function results(){
  const s=space(),q=query.trim().toLocaleLowerCase(),ls=s.entries.filter(e=>{const bs=bindingsFor(e);return bs.length&&(!kind||e.type===kind)&&(!status||stateOf(bs)===status)&&(!q||[e.name,e.description,e.type,typeLabels[e.type],...bs.map(b=>rtName(b.runtime))].join(" ").toLocaleLowerCase().includes(q))});
  const rtTags=e=>'<div class="card-runtimes">'+bindingsFor(e).map(b=>rtTag(b.runtime)).join("")+'</div>';
  let html;
- if(!ls.length){html=!listedEnvironments().length?environmentEmpty():!inventoryComplete(runtime)?empty("search","扩展清单尚未读完","请查看上方检测状态，或重新检测。"):visibleEntries().length?empty("search","没有匹配的扩展","可以调整关键词或清除当前筛选。","reset","清除筛选"):empty("box","工作区还没有扩展","导入本地配置，或添加第一个扩展。","import","导入配置")}
+ if(!ls.length){html=!listedEnvironments().length?environmentEmpty():!inventoryComplete(runtime)?empty("search","扩展清单尚未读完","请查看上方检测状态，或重新检测。"):visibleEntries().length?empty("search","没有匹配的扩展","可以调整关键词或清除当前筛选。","reset","清除筛选"):empty("box","工作区还没有扩展","可通过「添加扩展」手动填写或从文件导入。")}
  else if(view==="grid"){html='<div class="cards">'+ls.map(e=>'<article class="card"><div class="card-core"><div class="card-top">'+rowArt(e)+pill(e.type)+'</div>'+titleBtn(e)+'<p class="card-desc">'+esc(e.description||"暂无描述")+'</p>'+rtTags(e)+'</div><div class="card-foot">'+toggleHtml(e,bindingsFor(e),runtime)+smallBtn("detail","管理 "+e.name,"dots",e.id)+'</div></article>').join("")+'</div>'}
  else{html='<div class="table-wrap"><table><thead><tr><th>扩展名称</th><th>类型</th><th>运行环境</th><th>状态</th><th>管理</th></tr></thead><tbody>'+ls.map(e=>'<tr><td><div class="table-name">'+rowArt(e)+titleBtn(e)+'</div></td><td>'+pill(e.type)+'</td><td>'+rtTags(e)+'</td><td class="table-state">'+toggleHtml(e,bindingsFor(e),runtime)+'</td><td>'+smallBtn("detail","管理 "+e.name,"dots",e.id)+'</td></tr>').join("")+'</tbody></table></div>'}
  const caption=inventoryComplete(runtime)?"共 "+ls.length+" 个扩展":ls.length?"已列出 "+ls.length+" 个扩展":"";
@@ -122,7 +122,7 @@ function runtimesPage(){
    const source=guide?'<p class="runtime-source">'+esc(guide[0])+' · <a target="_blank" rel="noopener noreferrer" href="'+esc(guide[1])+'">'+"官方文档"+'</a></p>':"";
    if(!s.runtimes.some(item=>item.id===r.id))return '<article class="runtime-card"><h3>'+rtIcon(r)+esc(r.name)+'</h3>'+environmentStatus(r.id)+'</article>';
    return '<article class="runtime-card"><h3>'+rtIcon(r)+esc(r.name)+'</h3>'+environmentStatus(r.id)+source+(canCountListed(ext.length,r.id)?'<p>'+(inventoryComplete(r.id)?'':'已列出 ')+ext.length+' 个扩展 · '+on.length+' 个已启用</p>':'<p>扩展数待确认</p>')+'<div class="buttons">'+
-     button("scope","查看扩展","grid","outline",r.id)+button("import","导入配置","upload","ghost",r.id)+
+     button("scope","查看扩展","grid","outline",r.id)+button("add","添加扩展","plus","ghost",r.id)+
      (r.id==="zcode"?"":button("mcp-export","导出 MCP 清单","file","ghost",r.id))+'</div></article>';
  });
  return heading("运行环境","查看独立桌面 Agent 的本机检测结果和扩展。",'<div class="buttons">'+button("sync-all","同步所有运行环境","sync","primary")+'</div>')+environmentStrip()+(cards.length?'<div class="runtime-grid">'+cards.join("")+'</div>':environmentEmpty());
@@ -139,11 +139,14 @@ function problem(err){const msg=err instanceof Error?err.message:String(err);if(
 function finish(msg){dialog.close();render();toast(msg)}
 function runtimeOptions(list,chosen){return list.map(r=>'<option value="'+esc(r.id)+'" '+(r.id===chosen?"selected":"")+'>'+esc(r.name)+'</option>').join("")}
 function formActions(text){return '<div class="modal-actions">'+button("close","取消","","ghost")+'<button class="primary" type="submit">'+text+'</button></div>'}
-function editModal(e){
- const hosts=managedEnvironments();
- if(!hosts.length){modal("添加扩展",environmentEmpty());return}
+function entryForm(e,hosts,target){
  const bs=e?.bindings||[];
- modal(e?"编辑扩展":"添加扩展",'<form id="editForm" data-id="'+esc(e?.id||"")+'"><label class="field">扩展名称<input name="name" maxlength="150" required autocomplete="off" placeholder="例如 Filesystem" value="'+esc(e?.name)+'"></label><div class="form-row"><label class="field">扩展类型<select name="type">'+TYPE_NAMES.map(t=>'<option value="'+t+'" '+(t===(e?.type||"MCP")?"selected":"")+'>'+typeLabels[t]+'</option>').join("")+'</select></label><label class="field">版本（可选）<input name="version" maxlength="50" placeholder="例如 1.0.0" value="'+esc(e?.version)+'"></label></div><label class="field">描述<textarea name="description" maxlength="2000" placeholder="这个扩展提供什么能力？">'+esc(e?.description)+'</textarea></label><div class="field">关联运行环境<div class="checks">'+hosts.map(r=>'<label><input type="checkbox" name="runtime" value="'+esc(r.id)+'" '+((e?bs.some(b=>b.runtime===r.id):r.id===(runtime||hosts[0]?.id))?"checked":"")+'>'+rtIcon(r)+esc(r.name)+'</label>').join("")+'</div></div>'+formActions(e?"保存修改":"添加扩展")+'</form>');
+ return '<form id="editForm" data-id="'+esc(e?.id||"")+'"><label class="field">扩展名称<input name="name" maxlength="150" required autocomplete="off" placeholder="例如 Filesystem" value="'+esc(e?.name)+'"></label><div class="form-row"><label class="field">扩展类型<select name="type">'+TYPE_NAMES.map(t=>'<option value="'+t+'" '+(t===(e?.type||"MCP")?"selected":"")+'>'+typeLabels[t]+'</option>').join("")+'</select></label><label class="field">版本（可选）<input name="version" maxlength="50" placeholder="例如 1.0.0" value="'+esc(e?.version)+'"></label></div><label class="field">描述<textarea name="description" maxlength="2000" placeholder="这个扩展提供什么能力？">'+esc(e?.description)+'</textarea></label><div class="field">关联运行环境<div class="checks">'+hosts.map(r=>'<label><input type="checkbox" name="runtime" value="'+esc(r.id)+'" '+((e?bs.some(b=>b.runtime===r.id):r.id===target)?"checked":"")+'>'+rtIcon(r)+esc(r.name)+'</label>').join("")+'</div></div>'+formActions(e?"保存修改":"添加扩展")+'</form>';
+}
+function editModal(e){
+ if(!e)return;
+ const hosts=managedEnvironments();
+ modal("编辑扩展",hosts.length?entryForm(e,hosts):environmentEmpty());
 }
 function saveEdit(form){
  const data=new FormData(form),id=form.dataset.id,name=data.get("name").trim(),type=data.get("type").trim(),rts=data.getAll("runtime").filter(foundEnvironment);
@@ -169,18 +172,31 @@ function details(id){
 function configModal(id,rt){const e=entry(id),b=e.bindings.find(b=>b.runtime===rt);
  modal("MCP 服务配置",'<p class="hint">'+esc(e.name)+' · '+esc(rtName(rt))+'</p><form id="configForm" data-id="'+esc(id)+'" data-rt="'+esc(rt)+'"><label class="field">服务键名<input name="key" required value="'+esc(b.key||e.name)+'"></label><label class="field">服务配置（JSON）<textarea name="json" rows="7" required spellcheck="false" placeholder=\'{"command": "…", "args": []}\'>'+esc(b.config?JSON.stringify(b.config,null,2):"")+'</textarea></label><p class="hint">配置保存在此浏览器。含凭据的字段也会包含在导出文件中。</p><div class="modal-actions">'+(b.config?'<button type="button" class="ghost danger push-left" data-act="detach" data-id="'+esc(id)+'" data-rt="'+esc(rt)+'">移除配置</button>':"")+button("detail","返回","","ghost",id)+'<button type="submit" class="primary">保存配置</button></div></form>')}
 function usesPluginRegistry(rt){return rt==="codex"||rt==="workbuddy"}
-function importModal(chosen=""){
+function addModal(chosen=""){
  const hosts=managedEnvironments();
  if(!hosts.length){
-   modal("导入工作区备份",environmentEmpty()+button("pick-json","选择备份文件","upload")+'<input hidden id="importRt" value=""><input hidden id="jsonFile" type="file" accept=".json,application/json">');
+   modal("恢复工作区备份",environmentEmpty()+button("pick-json","选择备份文件","upload")+'<input hidden id="importRt" value=""><input hidden id="jsonFile" type="file" accept=".json,application/json">');
    return;
  }
- const target=chosen||runtime||hosts[0].id;
- modal("导入配置",'<p class="hint">导入个人工作区，文件内容仅保存在此浏览器。含凭据的配置会随工作区备份一起导出。</p><label class="field">目标运行环境<select id="importRt">'+runtimeOptions(hosts,target)+'</select></label>'+
+ const target=hosts.find(r=>r.id===(chosen||runtime))?.id||hosts[0].id;
+ const method=(id,label,active)=>'<button type="button" id="method-'+id+'" class="tab'+(active?' current':'')+'" data-act="add-method" data-id="'+id+'" aria-pressed="'+active+'" aria-controls="panel-'+id+'">'+label+'</button>';
+ modal("添加扩展",'<div class="tabrow" role="group" aria-label="添加方式">'+method("manual","手动填写",true)+method("file","从文件导入",false)+'</div>'+
+  '<section id="panel-manual" aria-labelledby="method-manual">'+entryForm(null,hosts,target)+'</section>'+
+  '<section id="panel-file" aria-labelledby="method-file" hidden>'+'<p class="hint">导入个人工作区，文件内容仅保存在此浏览器。含凭据的配置会随工作区备份一起导出。</p><label class="field">目标运行环境<select id="importRt">'+runtimeOptions(hosts,target)+'</select></label>'+
  '<button class="file-btn" data-act="pick-json">'+icon("file",22)+'<span><b>导入 JSON 文件</b><small>MCP 配置或 Modu 工作区备份</small></span></button>'+
  '<button class="file-btn" data-act="pick-dir" '+(usesPluginRegistry(target)?"hidden":"")+'>'+icon("folder",22)+'<span><b>扫描扩展目录</b><small>识别用户插件的 plugin.json 清单</small></span></button>'+
  (window.showOpenFilePicker?'<button class="file-btn" data-act="connect">'+icon("link",22)+'<span><b>连接本地 MCP 配置</b><small>导入后可预览变更并写回所选 JSON 文件</small></span></button>':"")+
- '<input hidden id="jsonFile" type="file" accept=".json,application/json"><input hidden id="dirFiles" type="file" webkitdirectory multiple>');}
+ '<input hidden id="jsonFile" type="file" accept=".json,application/json"><input hidden id="dirFiles" type="file" webkitdirectory multiple></section>');
+}
+function setAddMethod(method){
+ for(const id of ["manual","file"]){
+   const selected=id===method,button=$("#method-"+id);
+   button.setAttribute("aria-pressed",String(selected));
+   button.classList.toggle("current",selected);
+   $("#panel-"+id).hidden=!selected;
+ }
+ $("#error").textContent="";
+}
 function parseJson(str){try{return JSON.parse(str.replace(/^\uFEFF/,""))}catch{throw Error("JSON 格式无效，请检查引号、逗号与括号。")}}
 let pendingRestore=null;
 async function importFile(file,rt,handle=null){
@@ -237,7 +253,7 @@ function writePlan(rt,a){
  return {added,changed,removed,text:JSON.stringify({...obj,mcpServers:after},null,2)+"\n",keys:Object.keys(current)};
 }
 function previewWrite(rt){
- const a=attachments.get(rt);if(!a)throw Error("请在导入窗口重新连接原始文件。");const p=writePlan(rt,a),diff=[["新增",p.added],["修改",p.changed],["移除",p.removed]].filter(([,v])=>v.length);
+ const a=attachments.get(rt);if(!a)throw Error("请在「添加扩展」中选择「从文件导入」，重新连接原始文件。");const p=writePlan(rt,a),diff=[["新增",p.added],["修改",p.changed],["移除",p.removed]].filter(([,v])=>v.length);
  modal("写回 "+a.name,'<p class="hint">将更新所选文件的 mcpServers。停用的服务会从文件中移除，其配置保留在工作区。</p>'+
  (diff.length?diff.map(([k,v])=>'<p class="notice">'+k+' '+v.length+' 项 · '+esc(v.join("、"))+'</p>').join(""):'<p class="notice">所选文件与当前工作区一致。</p>')+
  '<div class="modal-actions">'+button("close","关闭","","ghost")+(diff.length?button("write","确认写回","check","primary",rt):"")+'</div>');}
@@ -266,7 +282,8 @@ async function action(el){
  case "reset":resetFilters();render();break;
  case "view":view=id;try{localStorage.setItem("modu.layout",view)}catch{}render();break;
  case "type":kind=id;render();break;
- case "add":editModal(null);break;
+ case "add":addModal(id);break;
+ case "add-method":setAddMethod(id);break;
  case "edit":editModal(entry(id));break;
  case "detail":details(id);break;
  case "config":configModal(id,rt);break;
@@ -278,7 +295,6 @@ async function action(el){
  case "toggle":{const e=entry(id),bs=bindingsFor(e,rt);if(!bs.length||(e.type==="Plugin"&&bs.some(b=>b.native||b.path)))break;const next=!bs.every(b=>b.enabled);
  change(s=>{const x=s.entries.find(e=>e.id===id);for(const b of bindingsFor(x,rt))b.enabled=next},(next?"启用 ":"停用 ")+e.name+" · "+(rt?rtName(rt):"已检测到的关联环境"));
  render();if(dialog.open)details(id);else toast("已"+(next?"启用 ":"停用 ")+e.name);break}
- case "import":importModal(id);break;
  case "pick-json":$("#jsonFile").click();break;
  case "pick-dir":$("#dirFiles").click();break;
  case "connect":{
