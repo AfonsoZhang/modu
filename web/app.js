@@ -184,7 +184,7 @@ function details(id){
  const e=entry(id);if(!e)return;
  modal(e.name,'<div class="inline" style="gap:10px">'+rowArt(e)+pill(e.type)+(e.version?'<span class="small">v'+esc(e.version)+'</span>':"")+'</div><p class="modal-description">'+esc(entrySummary(e))+'</p><h3>运行环境</h3>'+bindingsFor(e,"").map(b=>'<div class="bind-row"><span class="inline">'+rtIcon(space().runtimes.find(r=>r.id===b.runtime))+esc(rtName(b.runtime))+'</span>'+toggleHtml(e,[b],b.runtime)+'</div>'+(b.path?'<p class="path">'+esc(b.path)+'</p>':"")+(e.type==="MCP"?'<div class="buttons" style="margin:6px 0">'+
  '<button class="textbutton" data-act="config" data-id="'+esc(id)+'" data-rt="'+esc(b.runtime)+'">'+icon("file",14)+(b.config?"编辑 MCP 配置":"设置 MCP 配置")+'</button></div>':"")).join("")+
- '<p class="hint">'+(e.type==="Plugin"?"插件安装与启停由宿主插件管理器处理。":"可在「运行环境」中导出 MCP 配置，或在同步预览中应用变更。")+'</p><div class="modal-actions">'+button("remove","移除扩展","trash","ghost danger push-left",id)+button("edit","编辑扩展","edit","outline",id)+'</div>');
+ '<p class="hint">'+(e.type==="Plugin"?"可从「添加扩展 → 官方宿主插件」发起已支持的安装，启停由对应宿主管理。":"可在「运行环境」中导出 MCP 配置，或在同步预览中应用变更。")+'</p><div class="modal-actions">'+button("remove","移除扩展","trash","ghost danger push-left",id)+button("edit","编辑扩展","edit","outline",id)+'</div>');
 }
 function configModal(id,rt){const e=entry(id),b=e.bindings.find(b=>b.runtime===rt);
  modal("MCP 服务配置",'<p class="hint">'+esc(e.name)+' · '+esc(rtName(rt))+'</p><form id="configForm" data-id="'+esc(id)+'" data-rt="'+esc(rt)+'"><label class="field">服务键名<input name="key" required value="'+esc(b.key||e.name)+'"></label><label class="field">服务配置（JSON）<textarea name="json" rows="7" required spellcheck="false" placeholder=\'{"command": "…", "args": []}\'>'+esc(b.config?JSON.stringify(b.config,null,2):"")+'</textarea></label><p class="hint">配置保存在此浏览器。含凭据的字段也会包含在导出文件中。</p><div class="modal-actions">'+(b.config?'<button type="button" class="ghost danger push-left" data-act="detach" data-id="'+esc(id)+'" data-rt="'+esc(rt)+'">移除配置</button>':"")+button("detail","返回","","ghost",id)+'<button type="submit" class="primary">保存配置</button></div></form>')}
@@ -231,7 +231,7 @@ function manualMcpForm(hosts,target){
   '<label class="field">启动参数（每行一个，可选）<textarea name="args" rows="2" spellcheck="false" placeholder="例如 /path/to/server.js"></textarea></label></div>'+
   '<label id="manualRemote" class="field" hidden>服务地址<input name="url" type="url" disabled placeholder="https://example.com/mcp" spellcheck="false"></label>'+
   '<div class="field">目标运行环境<div class="checks">'+checks+'</div></div>'+
-  '<p class="hint">保存后点击「同步所有运行环境」写入配置。宿主插件请在对应桌面应用中安装，再重新检测。</p>'+formActions("保存 MCP 配置")+'</form>';
+  '<p class="hint">保存后点击「同步所有运行环境」写入配置。GitHub 可从「官方宿主插件」打开安装入口。</p>'+formActions("保存 MCP 配置")+'</form>';
 }
 function switchManualTransport(form){
  const remote=form.elements.transport.value==="http";
@@ -334,6 +334,49 @@ async function chooseImportFile(){
  }
  await importFile(await handle.getFile(),targets,{handle,owner});
 }
+const githubHosts={
+ codex:{market:"openai-curated",url:"codex://plugins/install/github?marketplace=openai-curated",link:"打开官方安装页",
+   hint:"API Key 登录模式支持共享 PAT。使用 ChatGPT 登录时，请在 Codex 中授权 GitHub 连接器。"},
+ workbuddy:{market:"codebuddy-plugins-official",url:"workbuddy://plugin-market/github%40codebuddy-plugins-official",link:"打开官方安装页",
+   hint:"选择 codebuddy-plugins-official 中的 GitHub 插件。旧版可在插件市场中搜索 GitHub。"}
+};
+function githubPluginPanel(target){
+ if(!githubPlugin)return '<p class="hint">请重新运行新版 Modu 启动器后检测桌面应用。</p>';
+ const hosts=githubPlugin.targets.filter(t=>Object.hasOwn(githubHosts,t.id)&&foundEnvironment(t.id));
+ if(!hosts.length)return '<p class="hint">暂无可安装该插件的桌面宿主。</p>';
+ const rows=hosts.map(t=>{
+   const host=githubHosts[t.id],rt=listedEnvironments().find(r=>r.id===t.id);
+   const report=inventoryReports?.get(t.id),key="plugins/github@"+host.market;
+   const installed=report?.rows?.some(r=>r.type==="Plugin"&&r.key===key);
+   return '<div class="official-host"><div class="bind-row"><strong class="inline">'+rtIcon(rt)+esc(rt.name)+'</strong>'+
+     '<a href="'+host.url+'" class="textbutton">'+host.link+'</a></div>'+
+     (installed?'<span class="small">已检测到安装记录</span>':'')+'<p class="hint">'+host.hint+
+     (t.id==="workbuddy"?' <a href="workbuddy://plugin-market">浏览市场</a>':'')+'</p></div>';
+ }).join("");
+ const choices=hosts.filter(t=>t.canLaunch).map(t=>'<label><input type="checkbox" name="githubHost" value="'+esc(t.id)+'" '+
+   (t.id===target?"checked":"")+'>'+esc(rtName(t.id))+'</label>').join("");
+ return '<h3>GitHub</h3><p class="hint">在所选桌面应用的官方安装页确认安装，返回后可重新检测。</p>'+
+  rows+button("github-refresh","重新检测安装记录","search","outline")+
+  (choices?'<form id="githubCredentialForm"><h3>使用同一 GitHub 凭证</h3><p class="hint">先完全退出所选应用，再用同一个个人访问令牌（PAT）启动。令牌会提供给所选应用及其子进程。</p>'+
+   '<div class="checks">'+choices+'</div><label class="field">GitHub PAT<input type="password" name="pat" autocomplete="off" spellcheck="false" '+
+   (githubPlugin.hasCredential?'placeholder="留空使用启动器的 MODU_GITHUB_PAT"':'required placeholder="github_pat_… 或 ghp_…"')+'></label>'+
+   '<p class="small">手动输入仅用于本次启动。以后要复用，可为 Modu 启动器设置 MODU_GITHUB_PAT。</p>'+
+   '<button type="submit" class="primary">用此凭证启动所选宿主</button><p role="status" id="githubResult"></p></form>':
+   '<p class="hint">已找到安装入口，尚未定位到可携带 PAT 启动的桌面程序。</p>');
+}
+async function launchGithub(form){
+ const hosts=Array.from(form.querySelectorAll('input[name="githubHost"]:checked'),el=>el.value);
+ if(!hosts.length)throw Error("请选择要接收此 GitHub PAT 的宿主。");
+ const field=form.elements.pat,pat=field.value.trim(),submit=form.querySelector('[type="submit"]');
+ if(!pat&&!githubPlugin?.hasCredential)throw Error("请填写 GitHub PAT。");
+ if(submit.disabled)return;
+ submit.disabled=true;field.value="";
+ try{
+   const reply=await nativeRequest("github-launch",{hosts,pat});
+   const status=form.querySelector('[role="status"]');
+   status.textContent=reply.results.map(r=>rtName(r.id)+(r.started?"：已请求启动":"：启动失败，请检查应用位置")).join("。");
+ }finally{submit.disabled=false}
+}
 function addModal(chosen=""){
  const hosts=listedEnvironments();
  if(!hosts.length){
@@ -342,15 +385,16 @@ function addModal(chosen=""){
  }
  const target=hosts.find(r=>r.id===(chosen||runtime))?.id||hosts[0].id;
  const method=(id,label,active)=>'<button type="button" id="method-'+id+'" class="tab'+(active?' current':'')+'" data-act="add-method" data-id="'+id+'" aria-pressed="'+active+'" aria-controls="panel-'+id+'">'+label+'</button>';
- modal("添加扩展",'<div class="tabrow" role="group" aria-label="添加方式">'+method("manual","手动配置 MCP",true)+method("file","从文件导入",false)+'</div>'+
+ const offerOfficial=githubPlugin?githubPlugin.targets.some(t=>Object.hasOwn(githubHosts,t.id)&&foundEnvironment(t.id)):hosts.some(r=>Object.hasOwn(githubHosts,r.id));
+ modal("添加扩展",'<div class="tabrow" role="group" aria-label="添加方式">'+method("manual","手动配置 MCP",true)+method("file","从文件导入",false)+(offerOfficial?method("official","官方宿主插件",false):"")+'</div>'+
   '<section id="panel-manual" aria-labelledby="method-manual">'+manualMcpForm(hosts,target)+'</section>'+
-  '<section id="panel-file" aria-labelledby="method-file" hidden>'+fileImportPanel(hosts,target)+'</section>');
+  '<section id="panel-file" aria-labelledby="method-file" hidden>'+fileImportPanel(hosts,target)+'</section>'+(offerOfficial?'<section id="panel-official" aria-labelledby="method-official" hidden>'+githubPluginPanel(chosen||runtime)+'</section>':""));
  const all=$("#importAll");
  if(all)all.indeterminate=!all.checked&&manualTarget(target);
 }
 function setAddMethod(method){
- for(const id of ["manual","file"]){
-   const selected=id===method,button=$("#method-"+id);
+ for(const id of ["manual","file","official"]){
+   const selected=id===method,button=$("#method-"+id);if(!button)continue;
    button.setAttribute("aria-pressed",String(selected));
    button.classList.toggle("current",selected);
    $("#panel-"+id).hidden=!selected;
@@ -465,6 +509,10 @@ async function action(el){
  case "type":kind=id;render();break;
  case "add":addModal(id);break;
  case "add-method":setAddMethod(id);break;
+ case "github-refresh":
+   el.disabled=true;
+   try{await detectEnvironments();if(detectionError)throw Error(detectionError);if(dialog.open&&$("#method-official")){addModal();if($("#method-official"))setAddMethod("official")}}
+   finally{el.disabled=false}break;
  case "edit":editModal(entry(id));break;
  case "detail":details(id);break;
  case "config":configModal(id,rt);break;
@@ -506,6 +554,7 @@ document.addEventListener("change",async e=>{try{
 document.addEventListener("submit",e=>{
  e.preventDefault();const form=e.target;
  try{
+ if(form.id==="githubCredentialForm"){launchGithub(form).catch(problem);return}
  if(form.id==="manualMcpForm")saveManualMcp(form);
  if(form.id==="editForm")saveEdit(form);
  if(form.id==="configForm"){

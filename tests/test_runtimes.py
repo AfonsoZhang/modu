@@ -116,6 +116,34 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(doc["mcp"]["servers"]["remote"],{**edit["config"],"enabled":True})
         self.assertEqual(shared.read_text(),original)
 
+    def test_shared_github_pat_is_scoped_to_selected_desktop_processes(self):
+        self.install("codex","workbuddy")
+        token = "github_pat_" + "X"*40
+        with (patch.object(m, "github_desktop_binary", side_effect=lambda rt: self.home/(rt+".exe")),
+              patch.object(m.Manager,"detect",return_value={"runtimes":[{"id":rt,"status":"installed"} for rt in ("codex","workbuddy")]}),
+              patch.dict(m.os.environ, {"MODU_GITHUB_PAT":token, "GH_TOKEN":"other", "GITHUB_PAT_TOKEN":"old"}),
+              patch.object(m.subprocess,"Popen") as launch):
+            results=m.launch_github_hosts(self.manager,{"hosts":["workbuddy","codex"]})
+            self.assertEqual([r["started"] for r in results],[True,True])
+            for call,rt in zip(launch.call_args_list,["workbuddy","codex"]):
+                env=call.kwargs["env"]
+                self.assertEqual(call.args[0],[str(self.home/(rt+".exe"))])
+                self.assertEqual(env[m.GITHUB_ENV[rt]],token)
+                self.assertFalse(set(env) & (set(m.GITHUB_ENV.values())-{m.GITHUB_ENV[rt]}))
+                self.assertNotIn("MODU_GITHUB_PAT",env)
+                self.assertNotIn("GH_TOKEN",env)
+            self.assertNotIn(token,json.dumps(results))
+            self.assertEqual(m.os.environ["GITHUB_PAT_TOKEN"],"old")
+            launch.reset_mock()
+            for hosts in ([],["workbuddy","workbuddy"],["custom"]):
+                with self.assertRaises(ValueError):m.launch_github_hosts(self.manager,{"hosts":hosts,"pat":token})
+            with self.assertRaises(ValueError):m.launch_github_hosts(self.manager,{"hosts":["codex"],"pat":"invalid"})
+            launch.assert_not_called()
+            self.write(self.specs["workbuddy"]["root"]/"plugins"/"configured-plugins.json",json.dumps(
+                {"builtInMarketPlugins":[{"name":"github","marketplaceName":"codebuddy-plugins-official"}]}))
+            self.assertFalse(m.launch_github_hosts(self.manager,{"hosts":["workbuddy"],"pat":token})[0]["started"])
+            launch.assert_not_called()
+
     def test_registered_user_plugins_and_host_defaults(self):
         self.install("codex","workbuddy")
         codex=self.specs["codex"];work=self.specs["workbuddy"]["root"];root=work/"plugins"

@@ -26,6 +26,7 @@ import errno
 import hashlib
 import json
 import os
+import plistlib
 from pathlib import Path
 import re
 import secrets
@@ -435,9 +436,7 @@ def registered_plugins(rt, spec, config):
         defaults = plugin_registry(root / "configured-plugins.json")
         if "builtInMarketPlugins" not in defaults:
             raise ValueError("缺少 WorkBuddy 预置插件来源索引")
-        reserved = {f'{row["name"]}@{row["marketplaceName"]}'
-                    for field in ("builtInMarketPlugins", "builtInMarketPluginsMerge")
-                    for row in defaults.get(field, [])}
+        reserved = workbuddy_reserved(defaults)
         settings = plugin_registry(spec["root"] / "settings.json").get("enabledPlugins", {})
         choices = {key: settings.get(key) for key in installed if key not in reserved}
 
@@ -776,6 +775,94 @@ def configured_specs(home, custom_file):
                        "dirs":{"plugins":root/"plugins"}}
     return specs
 
+# These two official plugins use the same GitHub.com MCP endpoint in PAT mode.
+# Only fixed desktop applications may receive the credential, never custom runtimes.
+GITHUB_ENV = {"codex":"GITHUB_PAT_TOKEN", "workbuddy":"GITHUB_PERSONAL_ACCESS_TOKEN"}
+GITHUB_MARKETS = {"codex":"openai-curated", "workbuddy":"codebuddy-plugins-official"}
+
+def github_desktop_binary(rt):
+    if rt not in GITHUB_ENV:
+        return None
+    name = {"codex":"Codex", "workbuddy":"WorkBuddy"}[rt]
+    home = Path.home()
+    if sys.platform == "win32":
+        roots = [home/"AppData"/"Local"/"Programs"]
+        roots += [Path(os.environ[k]) for k in ("ProgramFiles","ProgramFiles(x86)") if os.environ.get(k)]
+        candidates = [root/name/(name+".exe") for root in roots]
+        if rt == "codex":
+            aliases = home/"AppData"/"Local"/"Microsoft"/"WindowsApps"/"OpenAI.Codex_2p2nqsd0c76g0"
+            candidates.extend(aliases/alias for alias in ("chatgpt-desktop.exe","Codex.exe"))
+        return next((candidate for candidate in candidates if candidate.is_file()), None)
+    if sys.platform == "darwin":
+        for root in (home/"Applications", Path("/Applications")):
+            contents = root/(name+".app")/"Contents"
+            try:
+                binary = plistlib.loads((contents/"Info.plist").read_bytes())["CFBundleExecutable"]
+                if isinstance(binary,str) and Path(binary).name == binary:
+                    candidate = contents/"MacOS"/binary
+                    if candidate.is_file() and os.access(candidate,os.X_OK):
+                        return candidate
+            except (OSError,KeyError,ValueError,plistlib.InvalidFileException):
+                continue
+    return None
+
+def workbuddy_reserved(registry):
+    return {f'{row["name"]}@{row["marketplaceName"]}'
+            for field in ("builtInMarketPlugins","builtInMarketPluginsMerge")
+            for row in registry.get(field,[])}
+
+def github_targets(manager, detected):
+    targets = []
+    for row in detected:
+        rt = row["id"]
+        if rt not in GITHUB_ENV or row["status"] not in ("installed","profile"):
+            continue
+        try:
+            binary = github_desktop_binary(rt)
+        except OSError:
+            binary = None
+        if not binary and row["status"] != "installed":
+            continue
+        if rt == "workbuddy":
+            try:
+                defaults = plugin_registry(manager.specs[rt]["root"]/"plugins"/"configured-plugins.json")
+                if "github@"+GITHUB_MARKETS[rt] in workbuddy_reserved(defaults):
+                    continue
+            except (OSError,ValueError,KeyError,TypeError):
+                continue
+        targets.append({"id":rt,"canLaunch":binary is not None})
+    return targets
+
+def launch_github_hosts(manager, args):
+    chosen = args.get("hosts")
+    if (not isinstance(chosen,list) or not 1 <= len(chosen) <= len(GITHUB_ENV)
+            or not all(isinstance(rt,str) and rt in GITHUB_ENV for rt in chosen) or len(set(chosen)) != len(chosen)):
+        raise ValueError("请选择支持 GitHub 插件的桌面应用。")
+    token = args.get("pat") or os.environ.get("MODU_GITHUB_PAT")
+    if not isinstance(token,str) or not re.fullmatch(r"(?:github_pat_|ghp_)[A-Za-z0-9_]{20,240}",token):
+        raise ValueError("请输入 GitHub 个人访问令牌，或在启动 Modu 前设置 MODU_GITHUB_PAT。")
+    available = {t["id"] for t in github_targets(manager,manager.detect()["runtimes"]) if t["canLaunch"]}
+    results = []
+    for rt in chosen:
+        try:
+            app = github_desktop_binary(rt) if rt in available else None
+        except OSError:
+            app = None
+        started = False
+        if app:
+            env = os.environ.copy()
+            for key in (*GITHUB_ENV.values(),"MODU_GITHUB_PAT","GH_TOKEN","GITHUB_TOKEN"):
+                env.pop(key,None)
+            env[GITHUB_ENV[rt]] = token
+            try:
+                subprocess.Popen([str(app)], env=env, cwd=str(app.parent), stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                started = True
+            except OSError:
+                pass
+        results.append({"id":rt,"started":started})
+    return results
+
 class LocalServer(ThreadingHTTPServer):
     allow_reuse_port = False
 
@@ -823,7 +910,13 @@ def start_server(folder, specs, port=47635):
                     if args.get("inventory") is True:
                         with manager.lock:
                             detection["inventory"]=manager.public(manager.inspect())
+                    detection["githubPlugin"] = {
+                        "targets": github_targets(manager,detection["runtimes"]),
+                        "hasCredential": bool(os.environ.get("MODU_GITHUB_PAT"))}
                     return self.api(200,{"scope":"desktop",**detection})
+                if self.path=="/api/github-launch":
+                    results=launch_github_hosts(manager,args)
+                    return self.api(200,{"scope":"desktop","results":results})
                 with manager.lock:
                     if self.path=="/api/plan":
                         value=manager.plan(args.get("edits",[]),args.get("share") is True,args.get("blocked",[]))

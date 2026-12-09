@@ -144,6 +144,13 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(detection["scope"],"desktop")
         self.assertEqual({r["id"] for r in detection["runtimes"]},set(self.specs))
         self.assertNotIn("token",detection)
+        self.assertIn("targets",detection["githubPlugin"])
+        with patch.object(m, "launch_github_hosts",return_value=[{"id":"codex","started":True}]) as launch:
+            fake_body={"hosts":["codex"],"pat":"github_pat_"+"X"*32}
+            reply=json.loads(request("POST","/api/github-launch",fake_body))
+            self.assertEqual(reply,{"scope":"desktop","results":[{"id":"codex","started":True}]})
+            self.assertNotIn(fake_body["pat"],json.dumps(reply))
+            launch.assert_called_once()
         inventory=json.loads(request("POST","/api/detect",{"inventory":True}))
         self.assertTrue(any(r["rows"] for r in inventory["inventory"]))
         self.assertNotIn("token",inventory)

@@ -15,11 +15,12 @@ function nativeValue(b){
  return JSON.stringify([b.enabled,sorted(b.config??null),b.key??null])
 }
 async function nativeRequest(route,body){
- let r;try{r=await fetch("/api/"+route,{method:"POST",headers:{"Content-Type":"application/json","X-Modu-Session":nativeToken},body:JSON.stringify({...body,scope:"desktop"}),cache:"no-store"})}catch{throw Error("无法连接本机启动器，请检查其窗口是否仍在运行。")}
- const output=await r.json();if(!r.ok)throw Error(route==="detect"&&r.status===404?"请关闭旧版启动器，使用新版启动器重新打开 Modu。":output.error||"本机请求失败");if(output.scope!=="desktop"||!Array.isArray(output.runtimes)||!output.runtimes.every(r=>r.platform==="desktop"&&desktopRuntime(r)))throw Error("请关闭旧版启动器，使用本版启动器重新同步桌面应用。");return output;
+ let r;try{r=await fetch("/api/"+route,{method:"POST",headers:{"Content-Type":"application/json","X-Modu-Session":nativeToken},body:JSON.stringify({...body,scope:"desktop"}),cache:"no-store",redirect:"error"})}catch{throw Error("无法连接本机启动器，请检查其窗口是否仍在运行。")}
+ const output=await r.json();if(!r.ok)throw Error(route==="detect"&&r.status===404?"请关闭旧版启动器，使用新版启动器重新打开 Modu。":output.error||"本机请求失败");if(route==="github-launch"&&output.scope==="desktop"&&Array.isArray(output.results))return output;
+ if(output.scope!=="desktop"||!Array.isArray(output.runtimes)||!output.runtimes.every(r=>r.platform==="desktop"&&desktopRuntime(r)))throw Error("请关闭旧版启动器，使用本版启动器重新同步桌面应用。");return output;
 }
 let detectedEnvironments=null, detectionBusy=false, detectionError="", detectionTime="", detectionWarnings=[];
-let inventoryReports=null, legacyLauncher=false;
+let inventoryReports=null, legacyLauncher=false, githubPlugin=null;
 function inventoryComplete(rt=""){
  if(!detectedEnvironments||!inventoryReports||legacyLauncher||detectionBusy||detectionError)return false;
  const complete=id=>{
@@ -85,6 +86,7 @@ async function detectEnvironments(){
    const result=await nativeRequest("detect",{inventory:true});
    if(!result.runtimes.every(r=>Object.hasOwn(environmentLabels,r.status)))throw Error("启动器返回了未知的检测状态，请更新后重试。");
    detectedEnvironments=new Map(result.runtimes.map(r=>[r.id,r]));
+   githubPlugin=Array.isArray(result.githubPlugin?.targets)?result.githubPlugin:null;
    detectionWarnings=Array.isArray(result.warnings)?result.warnings:[];
    inventoryReports=null;
    let inventory=result.inventory;
@@ -111,7 +113,7 @@ async function detectEnvironments(){
      detectionWarnings.push("已发现桌面环境，尚未取得扩展清单。");
    }
    detectionTime=new Date().toLocaleTimeString("zh-CN",{hour12:false});
- }catch(err){inventoryReports=null;detectedEnvironments=null;detectionTime="";detectionWarnings=[];detectionError=err.message}
+ }catch(err){githubPlugin=null;inventoryReports=null;detectedEnvironments=null;detectionTime="";detectionWarnings=[];detectionError=err.message}
  finally{detectionBusy=false;updateDetectionView()}
 }
 // Keep the original imported JSON for backup and file writeback. Adapt it when planning a host write.
