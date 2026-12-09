@@ -809,7 +809,7 @@ def start_launcher(folder, specs, port=None):
         if err.errno != errno.EADDRINUSE and getattr(err, "winerror", None) != 10048:
             raise
     # An existing launcher can serve new HTML while still running the old detection code.
-    print("默认端口已占用，新版管理台将在另一个本机端口打开。")
+    print("Default port in use. Opening Modu on another local port.")
     return start_server(folder, specs, 0)
 
 
@@ -831,7 +831,7 @@ def main():
     server, url = start_launcher(frontend, specs, args.port)
     if args.no_browser:print(url)
     else:webbrowser.open(url)
-    print("Modu 本机同步已启动。保持窗口开启，按 Ctrl+C 退出。")
+    print("Modu is running. Keep this window open. Press Ctrl+C to stop.")
     try:server.serve_forever()
     except KeyboardInterrupt:pass
     finally:server.server_close()
