@@ -22,22 +22,17 @@ The catalog includes user-installed host plugins and individually configured MCP
 
 A JSON import can target one, several, or all available runtimes. To keep the file available for writeback in a supported browser, enable the file connection and select which runtime supplies its configuration. Preview and confirm writeback in that runtime’s MCP export dialog. Workspace backups restore their original bindings.
 
-## Connect desktop hosts to GitHub
+## Shared GitHub authorization
 
-Open **添加扩展 → GitHub 官方扩展**. Modu lists installation options for detected desktop hosts.
+Open **添加扩展 → GitHub 官方扩展**. Reuse a local GitHub CLI login or enter a GitHub PAT once. Modu verifies the account, initializes the official hosted MCP service and checks its tool list before saving the authorization. If GitHub rejects the existing login, use a PAT with access to the required repositories.
 
-| Desktop host | Installation and authorization |
-| --- | --- |
-| Codex Desktop | Open the GitHub plugin in the OpenAI curated marketplace. ChatGPT sessions authorize inside Codex. API-key sessions can use the shared PAT. |
-| WorkBuddy | Open GitHub from `codebuddy-plugins-official`. This plugin supports the shared PAT. Older versions can search the marketplace for GitHub. |
-| Antigravity App | Open the official Marketplace, search for GitHub and select Add. Authorize inside the host. |
-| Claude Desktop, ZCode, DeepSeek Harness Desktop, Cline Desktop, OpenCode Desktop | Select hosts, add GitHub's official MCP configuration to the workspace, then sync and review the changes. |
+Select detected desktop hosts and stage the configuration, then review and apply the sync plan. Codex Desktop, WorkBuddy, Antigravity App, Claude Desktop, ZCode, DeepSeek Harness, Cline Desktop and OpenCode Desktop can use this route. Each host calls the bundled stdio adapter, which connects directly to GitHub's hosted MCP endpoint over HTTPS. Keep the Modu launcher at the same path. The management page can be closed.
 
-Local MCP connections prefer the official `github-mcp-server` binary on PATH (OAuth requires v1.5.0 or later). If Docker is available, Modu can instead configure GitHub's `ghcr.io/github/github-mcp-server` image. Start the Docker engine before use and follow the device-code prompt. Each server process keeps its own OAuth token in memory and may prompt again after restarting. Existing services, reserved names and read-only hosts are protected.
+Modu stores its shared PAT in Windows Credential Manager or macOS Keychain through Git's wincred or osxkeychain helper. When reusing a GitHub CLI login, Modu stores the account name and retrieves its credential by name. Host configurations and workspace backups contain the adapter command. Disconnecting or switching accounts stops subsequent requests from an old session. Restart its MCP service to adopt the change. Requests already sent may complete.
 
-To use one GitHub personal access token, fully quit the selected apps, select them in Modu, enter the PAT once, and launch them. The launcher passes the credential to Codex as `GITHUB_PAT_TOKEN` and WorkBuddy as `GITHUB_PERSONAL_ACCESS_TOKEN`. Each selected host and its child processes can read it. Hand-entered tokens are only used for that launch. A secret manager can supply `MODU_GITHUB_PAT` to the launcher for reuse. Launching with a PAT supports Windows and macOS. Codex uses this mode for API-key sessions. ChatGPT-login sessions authorize the GitHub connector inside Codex.
+Select a previous Modu GitHub container binding to migrate it to the direct connection while preserving its key and enabled state. The optional host marketplace flows remain available. Native OAuth is managed by the host. A saved PAT can also be passed to the official WorkBuddy plugin or Codex in API-key mode by explicitly launching that app through Modu.
 
-[OpenAI GitHub plugin](https://github.com/openai/plugins/tree/main/plugins/github) · [WorkBuddy marketplace](https://www.workbuddy.cn/docs/workbuddy/Plugins) · [Antigravity plugins](https://antigravity.google/docs/remote-agents/#plugins) · [GitHub MCP local authorization](https://github.com/github/github-mcp-server/blob/main/docs/oauth-login.md)
+[Official GitHub MCP server](https://github.com/github/github-mcp-server#remote-github-mcp-server) · [Git credential helpers](https://git-scm.com/doc/credential-helpers.html)
 
 ## Sync
 

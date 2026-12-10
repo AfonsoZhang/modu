@@ -16,4 +16,4 @@ dialog{position:fixed;margin:auto;color:var(--ink);padding:0;border:1px solid #d
 
 .rt-ico.brand-icon img{display:block;width:100%;height:100%;object-fit:contain}.runtime-card .brand-icon{width:24px;height:24px}
 
-.official-host{padding:8px 0;border-bottom:1px solid var(--line)}.official-host .bind-row{gap:12px}.official-host .hint{margin:4px 0}.official-host a{text-decoration:underline}.official-host + button{margin:10px 0}#githubCredentialForm .checks,#githubMcpForm .checks{margin-bottom:12px}#githubMcpForm{margin:16px 0}
+.official-host{padding:8px 0;border-bottom:1px solid var(--line)}.official-host .bind-row{gap:12px}.official-host .hint{margin:4px 0}.official-host a{text-decoration:underline}.official-host + button{margin:10px 0}#githubCredentialForm .checks,#githubMcpForm .checks,#githubSharedForm .checks{margin-bottom:12px}#githubMcpForm,#githubSharedForm,#githubAuthForm{margin:16px 0}#panel-official summary{cursor:pointer}#panel-official details{margin:12px 0}

@@ -17,6 +17,7 @@ function nativeValue(b){
 async function nativeRequest(route,body){
  let r;try{r=await fetch("/api/"+route,{method:"POST",headers:{"Content-Type":"application/json","X-Modu-Session":nativeToken},body:JSON.stringify({...body,scope:"desktop"}),cache:"no-store",redirect:"error"})}catch{throw Error("无法连接本机启动器，请检查其窗口是否仍在运行。")}
  const output=await r.json();if(!r.ok)throw Error(route==="detect"&&r.status===404?"请关闭旧版启动器，使用新版启动器重新打开 Modu。":output.error||"本机请求失败");if(route==="github-launch"&&output.scope==="desktop"&&Array.isArray(output.results))return output;
+ if(route==="github-auth"&&output.scope==="desktop"&&isObject(output.sharedAuth))return output;
  if(output.scope!=="desktop"||!Array.isArray(output.runtimes)||!output.runtimes.every(r=>r.platform==="desktop"&&desktopRuntime(r)))throw Error("请关闭旧版启动器，使用本版启动器重新同步桌面应用。");return output;
 }
 let detectedEnvironments=null, detectionBusy=false, detectionError="", detectionTime="", detectionWarnings=[];

@@ -22,24 +22,19 @@ macOS 或 Linux 如使用 `python3`，将命令中的 `python` 换成 `python3`�
 
 扩展库显示用户安装的宿主插件和独立配置的 MCP 服务。插件包内的 Skill、命令和 Hook 随插件整体管理。宿主预置项及独立 Skill 不进入扩展库或同步计划。
 
-## 在桌面宿主中接入 GitHub
+## GitHub 统一授权
 
-打开 **添加扩展 → GitHub 官方扩展**。面板按本机检测结果列出入口。
+打开 **添加扩展 → GitHub 官方扩展**，选择「使用本机 GitHub 登录」，或输入一次 GitHub PAT。Modu 向 GitHub 验证账号，并在官方托管 MCP 上完成握手、读取工具清单后保存授权。若现有登录缺少 MCP 权限，可换用有相应仓库权限的 PAT。
 
-| 桌面宿主 | 安装及授权 |
-| --- | --- |
-| Codex Desktop | 打开 OpenAI 精选市场的 GitHub 插件。ChatGPT 登录时在 Codex 中授权，API Key 登录可选共享 PAT。 |
-| WorkBuddy | 打开 `codebuddy-plugins-official` 的 GitHub 插件，支持共享 PAT。旧版可在插件市场中搜索 GitHub。 |
-| Antigravity App | 打开官方 Marketplace，搜索 GitHub 后点击 Add，按宿主提示授权。 |
-| Claude Desktop、ZCode、DeepSeek Harness Desktop、Cline Desktop、OpenCode Desktop | 勾选目标后将 GitHub 官方 MCP 配置加入工作区，点击「同步所有运行环境」并核对写入计划。 |
+勾选桌面宿主（也可选择全部可用宿主），点击「将所选宿主加入同步」，再从同步计划写入。Codex Desktop、WorkBuddy、Antigravity App、Claude Desktop、ZCode 和 DeepSeek Harness 都可使用此入口。已检测到的 Cline Desktop 和 OpenCode Desktop 也适用。每个宿主以 stdio 调用 Modu 内置适配器，由适配器通过 HTTPS 直连 GitHub 官方服务。请将启动器保留在固定目录，宿主使用时管理页面可以关闭。
 
-本地 MCP 优先使用 PATH 中的官方 `github-mcp-server`（OAuth 需要 1.5.0 或更高版本）。也可使用 Docker 运行 GitHub 官方镜像 `ghcr.io/github/github-mcp-server`。请先启动 Docker 引擎，首次调用按提示完成设备码授权。凭证由各 MCP 服务进程在内存中持有，重启后可能需要再次授权。只读配置、宿主保留项和已有同名服务不会被这个安装入口覆盖。配置文件或清单仍由「重新检测安装记录」读取。
+共享 PAT 保存在 Windows 凭据管理器或 macOS 钥匙串，依赖 Git for Windows 的 wincred 或 macOS Git 的 osxkeychain。复用 GitHub CLI 登录时，Modu 只保存 GitHub 用户名并按账号取用登录凭证。宿主配置和 Modu 备份只保存启动器命令。移除或更换授权后，现有连接的后续请求会停止，重启 MCP 服务即可采用新授权。已发出的请求可能继续完成。
 
-Codex 和 WorkBuddy 的 GitHub 插件在 PAT 模式下均连接 GitHub 官方托管的 MCP 服务。完全退出要使用 PAT 的桌面应用，在 Modu 中勾选目标、输入一次 GitHub PAT 并启动。Modu 将令牌放入所选子进程所需的环境变量，Codex 使用 `GITHUB_PAT_TOKEN`，WorkBuddy 使用 `GITHUB_PERSONAL_ACCESS_TOKEN`。宿主及其子进程可读取该凭证。手动输入的令牌仅用于本次启动。希望后续启动也能复用时，可通过凭证管理器为 Modu 启动器提供 `MODU_GITHUB_PAT`。此启动方式支持 Windows 和 macOS。
+旧版 Modu 生成的 GitHub 容器配置会标出「将旧容器配置改为直连」。勾选并同步后，原服务名及启停状态得到保留。手动配置的服务可在扩展库中单独管理。
 
-Codex 使用 ChatGPT 账号登录时，GitHub 插件采用 Codex 自己的账号授权。共享 PAT 适用于 Codex 的 API Key 登录模式和上述 WorkBuddy 插件。
+「其他安装方式与宿主插件」保留宿主市场入口。宿主插件的 OAuth 由宿主管理。使用共享 PAT 时，Codex 的 API Key 登录模式与 WorkBuddy 对应的官方插件也可通过 Modu 启动，所选应用及其子进程可读取该 PAT。
 
-[OpenAI 的 GitHub 插件](https://github.com/openai/plugins/tree/main/plugins/github) · [WorkBuddy 插件市场](https://www.workbuddy.cn/docs/workbuddy/Plugins) · [Antigravity 插件市场](https://antigravity.google/docs/remote-agents/#plugins) · [GitHub MCP 本地授权](https://github.com/github/github-mcp-server/blob/main/docs/oauth-login.md)
+[GitHub 官方 MCP](https://github.com/github/github-mcp-server#remote-github-mcp-server) · [Git 系统凭证组件](https://git-scm.com/doc/credential-helpers.html)
 
 ## 第一次同步
 

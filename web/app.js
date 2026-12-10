@@ -267,8 +267,11 @@ function saveManualMcp(form){
  saveMcpBindings(name,bindings);
 }
 function saveMcpBindings(name,bindings){
+ change(s=>mergeMcpBindings(s,name,bindings),"添加 MCP 服务 "+name);
+ finish("已保存 "+name+"，可同步到所选环境。");
+}
+function mergeMcpBindings(s,name,bindings){
  const targets=bindings.map(binding=>binding.runtime);
- change(s=>{
    for(const rt of targets){
      if(s.entries.some(e=>e.type==="MCP"&&e.bindings.some(b=>b.runtime===rt&&b.key===name)))throw Error(rtName(rt)+" 已有同名 MCP 服务。请在扩展详情中编辑配置。");
    }
@@ -285,8 +288,6 @@ function saveMcpBindings(name,bindings){
      const [glyph,color]=artFor("MCP");
      s.entries.unshift({id:uid(),name,type:"MCP",description:"",version:"",glyph,color,created:Date.now(),bindings});
    }
- },"添加 MCP 服务 "+name);
- finish("已保存 "+name+"，可同步到所选环境。");
 }
 function fileImportPanel(hosts,target){
  const targets=hosts.filter(r=>manualTarget(r.id));
@@ -370,7 +371,7 @@ function githubMcpStatus(rt){
  if(inventoryReports?.get(rt)?.rows?.some(row=>row.type==="MCP"&&namedGithub(row)))return "已有同名 MCP，可在扩展库查看配置";
  if(space().entries.some(e=>e.type==="MCP"&&e.bindings.some(b=>b.runtime===rt&&namedGithub(b))))return "工作区已有同名 MCP，可查看同步计划";
  if(!Object.hasOwn(githubPlugin||{},"localServer"))return "请重启新版 Modu 启动器以检测 GitHub MCP";
- if(!githubPlugin?.localServer)return "请先安装 GitHub 官方服务程序或 Docker，再重新检测";
+ if(githubPlugin?.localServer?.kind!=="binary")return "独立本地服务需要 GitHub 官方程序，可使用上方统一授权直连";
  return "";
 }
 function stageGithubMcp(form){
@@ -384,10 +385,90 @@ function stageGithubMcp(form){
  const {command,args}=githubPlugin.localServer;
  saveMcpBindings("github",selected.map(runtime=>({runtime,key:"github",enabled:true,config:{command,args:[...args]}})));
 }
+function githubSharedTargets(){
+ return listedEnvironments().filter(rt=>DEFAULT_RUNTIMES.some(r=>r.id===rt.id)&&!githubPreset(rt.id)&&
+   !inventoryReports?.get(rt.id)?.excludedMcp?.includes("modu-github"));
+}
+function githubCommand(config){
+ if(!config)return [];
+ return Array.isArray(config.command)?config.command:[config.command,...(Array.isArray(config.args)?config.args:[])];
+}
+function legacyGithubBinding(b){
+ if(b.key!=="github"||!b.config)return false;
+ if(Object.keys(b.config).some(k=>!["command","args","type","transport"].includes(k)))return false;
+ const [file,...args]=githubCommand(b.config);
+ return /(?:^|[\\/])docker(?:\.exe)?$/i.test(file||"")&&
+   JSON.stringify(args)===JSON.stringify(["run","--rm","-i","ghcr.io/github/github-mcp-server"]);
+}
+function githubBinding(rt,predicate,s=space()){
+ for(const e of s.entries){
+   if(e.type!=="MCP")continue;
+   const b=e.bindings.find(b=>b.runtime===rt&&predicate(b));if(b)return b;
+ }
+ return null;
+}
+function githubSharedReason(rt){
+ const reason=targetUnavailable(rt);if(reason)return reason;
+ if(inventoryReports?.get(rt)?.rows?.some(row=>row.type==="MCP"&&row.key==="modu-github"))return "已有配置";
+ if(space().entries.some(e=>e.type==="MCP"&&e.bindings.some(b=>b.runtime===rt&&b.key==="modu-github")))return "工作区已有配置";
+ if(githubBinding(rt,b=>b.key==="github"&&githubCommand(b.config).includes("--github-stdio")))return "已使用统一授权配置";
+ return "";
+}
+function sharedGithubPanel(target){
+ const auth=githubPlugin.sharedAuth;
+ if(!auth.supported)return '<h3>GitHub 统一授权</h3><p class="hint">需要 Git for Windows 的 wincred，或 macOS Git 的 osxkeychain，才能保存共享授权。</p>';
+ const hosts=githubSharedTargets(),reasons=new Map(hosts.map(rt=>[rt.id,githubSharedReason(rt.id)]));
+ const enabled=auth.login&&auth.server;
+ const rows=hosts.map(rt=>'<label><input type="checkbox" name="sharedHost" value="'+esc(rt.id)+'" '+
+   (!enabled||reasons.get(rt.id)?'disabled':rt.id===target?'checked':'')+'>'+rtIcon(rt)+esc(rt.name)+
+   (reasons.get(rt.id)?' · '+esc(reasons.get(rt.id)):githubBinding(rt.id,legacyGithubBinding)?' · 将旧容器配置改为直连':'')+'</label>').join("");
+ const inputs='<form id="githubAuthForm" data-target="'+esc(target)+'">'+
+   (auth.gh?button("github-use-account","使用本机 GitHub 登录","","outline",target):"")+
+   '<label class="field">GitHub 个人访问令牌（PAT）<input type="password" name="pat" required autocomplete="off" spellcheck="false"></label>'+
+   '<button type="submit" class="outline">验证并保存 PAT</button> <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">创建令牌</a></form>';
+ return '<h3>GitHub 统一授权</h3>'+
+   (auth.issue?'<p class="hint">'+esc(auth.issue)+'</p>':'')+
+   (auth.login?'<p role="status">已连接 <strong>'+esc(auth.login)+'</strong> · '+(auth.mode==="gh"?'本机 GitHub 登录':'系统凭证库中的 PAT')+'</p>'+
+     '<details><summary>更换或断开账号</summary>'+inputs+button("github-disconnect","移除 Modu 授权","","ghost",target)+
+     '<p class="small">重启已运行的 MCP 服务，使更改生效。</p></details>':inputs)+
+   '<form id="githubSharedForm"><h3>共用此授权的宿主</h3><div class="checks">'+rows+'</div>'+
+   '<p class="hint">所选宿主通过同一账号直连 <code>https://api.githubcopilot.com/mcp/</code>。</p>'+
+   (enabled&&hosts.some(rt=>!reasons.get(rt.id))?button("github-select-hosts","选择全部可用宿主","","ghost")+
+    '<button type="submit" class="primary">将所选宿主加入同步</button>':'')+
+   '<p class="small">同步后，宿主使用独立的 modu-github 服务。配置仅包含启动命令，Modu 运行包需保留在原位置。</p></form>';
+}
+async function updateGithubAuth(mode,target,trigger,field){
+ if(trigger.disabled)return;
+ const pat=field?.value.trim()||"";if(field)field.value="";
+ if(mode==="pat"&&!pat)throw Error("请填写 GitHub PAT。");
+ trigger.disabled=true;
+ try{
+   const reply=await nativeRequest("github-auth",mode==="pat"?{mode,pat}:{mode});
+   githubPlugin.sharedAuth=reply.sharedAuth;
+   if(dialog.open&&$("#panel-official"))$("#panel-official").innerHTML=githubPluginPanel(target);
+ }finally{trigger.disabled=false}
+}
+function stageSharedGithub(form){
+ const auth=githubPlugin?.sharedAuth;
+ if(!auth?.login||!auth.server)throw Error("请先在 Modu 中连接 GitHub。");
+ const selected=Array.from(form.querySelectorAll('input[name="sharedHost"]:checked'),el=>el.value);
+ const allowed=new Set(githubSharedTargets().map(r=>r.id));
+ if(!selected.length||selected.some(rt=>!allowed.has(rt)||githubSharedReason(rt)))throw Error("请选择可写入统一授权配置的桌面宿主。");
+ change(s=>{
+   const fresh=[];
+   for(const runtime of selected){
+     const old=githubBinding(runtime,legacyGithubBinding,s);
+     if(old){old.config=structuredClone(auth.config);old.configFormat="bulk"}
+     else fresh.push({runtime,key:"modu-github",enabled:true,config:structuredClone(auth.config)});
+   }
+   if(fresh.length)mergeMcpBindings(s,"modu-github",fresh);
+ },"配置 GitHub 统一授权");
+ finish("已加入同步。请核对并应用所选宿主的 GitHub 直连配置。");
+}
 function githubPluginPanel(target){
  if(!githubPlugin)return '<p class="hint">请重新运行新版 Modu 启动器后检测桌面应用。</p>';
  const routes=githubRoutes();
- if(!routes.length)return '<p class="hint">暂无可安装 GitHub 扩展的桌面宿主。</p>';
+ if(!routes.length&&!(githubPlugin.sharedAuth&&githubSharedTargets().length))return '<p class="hint">暂无可安装 GitHub 扩展的桌面宿主。</p>';
  const rows=routes.filter(r=>r.host).map(({rt,host})=>{
    const report=inventoryReports?.get(rt.id),key="plugins/github@"+host.market;
    const installed=report?.rows?.some(r=>r.type==="Plugin"&&(host.market?r.key===key:r.name?.toLowerCase()==="github"));
@@ -403,15 +484,22 @@ function githubPluginPanel(target){
      (reason?'disabled':rt.id===target?'checked':'')+'>'+rtIcon(rt)+esc(rt.name)+(reason?' · '+esc(reason):'')+'</label>';
  }).join("");
  const server=githubPlugin.localServer;
- const localInfo=!Object.hasOwn(githubPlugin,"localServer")?"新版启动器可检测 GitHub MCP Server 和 Docker。":
-   server?.kind==="docker"?"使用 GitHub 官方容器镜像。请先启动 Docker，首次调用时按 GitHub 设备码提示授权。":
-   server?.kind==="binary"?"使用本机 GitHub MCP Server（官方 1.5.0 及以上版本支持 OAuth）。首次调用时按浏览器提示授权。":
-   '可从 <a href="https://github.com/github/github-mcp-server/releases" target="_blank" rel="noopener noreferrer">GitHub 官方发布页</a> 获取 github-mcp-server，并将其加入 PATH。';
- const mcp=local.length?'<form id="githubMcpForm"><h3>GitHub 官方 MCP</h3><p class="hint">'+localInfo+
+ const localInfo=!Object.hasOwn(githubPlugin,"localServer")?"请重启新版启动器获取统一授权入口。":
+   server?.kind==="binary"?"使用本机 GitHub MCP Server（官方 1.5.0 及以上支持 OAuth）。":
+   '独立本地服务需要 <a href="https://github.com/github/github-mcp-server/releases" target="_blank" rel="noopener noreferrer">GitHub 官方程序</a>。';
+ const mcp=local.length&&(!githubPlugin.sharedAuth||server?.kind==="binary")?'<form id="githubMcpForm"><h3>GitHub 官方 MCP</h3><p class="hint">'+localInfo+
    ' 各服务进程独立授权。</p><div class="checks">'+checks+'</div>'+
    (local.some(({rt})=>!githubMcpStatus(rt.id))?'<button type="submit" class="outline">将配置加入工作区</button><p class="small">随后点击「同步所有运行环境」写入所选宿主。</p>':'')+'</form>':'';
  const choices=routes.filter(t=>t.canLaunch).map(({rt})=>'<label><input type="checkbox" name="githubHost" value="'+esc(rt.id)+'" '+
    (rt.id===target?"checked":"")+'>'+esc(rt.name)+'</label>').join("");
+ if(githubPlugin.sharedAuth){
+   const auth=githubPlugin.sharedAuth;
+   const launch=auth.mode==="pat"&&choices?'<form id="githubCredentialForm" data-shared="true"><h3>官方插件使用已保存的 PAT</h3>'+
+     '<p class="hint">先完全退出目标应用。启动后，所选应用及其子进程可以读取这份 PAT。</p><div class="checks">'+choices+
+     '</div><button type="submit" class="outline">用已保存的 PAT 启动</button><p role="status"></p></form>':'';
+   return sharedGithubPanel(target)+(rows||mcp?'<details><summary>其他安装方式与宿主插件</summary>'+rows+launch+mcp+'</details>':'')+
+     button("github-refresh","重新检测安装记录","search","outline");
+ }
  return (rows?'<h3>GitHub 宿主插件</h3>'+rows:'')+mcp+button("github-refresh","重新检测安装记录","search","outline")+
   (choices?'<form id="githubCredentialForm"><h3>使用同一 GitHub 凭证</h3><p class="hint">先完全退出所选应用，再用同一个个人访问令牌（PAT）启动。令牌会提供给所选应用及其子进程。</p>'+
    '<div class="checks">'+choices+'</div><label class="field">GitHub PAT<input type="password" name="pat" autocomplete="off" spellcheck="false" '+
@@ -422,12 +510,12 @@ function githubPluginPanel(target){
 async function launchGithub(form){
  const hosts=Array.from(form.querySelectorAll('input[name="githubHost"]:checked'),el=>el.value);
  if(!hosts.length)throw Error("请选择要接收此 GitHub PAT 的宿主。");
- const field=form.elements.pat,pat=field.value.trim(),submit=form.querySelector('[type="submit"]');
- if(!pat&&!githubPlugin?.hasCredential)throw Error("请填写 GitHub PAT。");
+ const shared=form.dataset?.shared==="true",field=form.elements.pat,pat=field?.value.trim()||"",submit=form.querySelector('[type="submit"]');
+ if(!shared&&!pat&&!githubPlugin?.hasCredential)throw Error("请填写 GitHub PAT。");
  if(submit.disabled)return;
- submit.disabled=true;field.value="";
+ submit.disabled=true;if(field)field.value="";
  try{
-   const reply=await nativeRequest("github-launch",{hosts,pat});
+   const reply=await nativeRequest("github-launch",shared?{hosts,useShared:true}:{hosts,pat});
    const status=form.querySelector('[role="status"]');
    status.textContent=reply.results.map(r=>rtName(r.id)+(r.started?"：已请求启动":"：启动失败，请检查应用位置")).join("。");
  }finally{submit.disabled=false}
@@ -440,7 +528,7 @@ function addModal(chosen=""){
  }
  const target=hosts.find(r=>r.id===(chosen||runtime))?.id||hosts[0].id;
  const method=(id,label,active)=>'<button type="button" id="method-'+id+'" class="tab'+(active?' current':'')+'" data-act="add-method" data-id="'+id+'" aria-pressed="'+active+'" aria-controls="panel-'+id+'">'+label+'</button>';
- const offerOfficial=githubPlugin?githubRoutes().length>0:hosts.length>0;
+ const offerOfficial=githubPlugin?githubRoutes().length>0||Boolean(githubPlugin.sharedAuth&&githubSharedTargets().length):hosts.length>0;
  modal("添加扩展",'<div class="tabrow" role="group" aria-label="添加方式">'+method("manual","手动配置 MCP",true)+method("file","从文件导入",false)+(offerOfficial?method("official","GitHub 官方扩展",false):"")+'</div>'+
   '<section id="panel-manual" aria-labelledby="method-manual">'+manualMcpForm(hosts,target)+'</section>'+
   '<section id="panel-file" aria-labelledby="method-file" hidden>'+fileImportPanel(hosts,target)+'</section>'+(offerOfficial?'<section id="panel-official" aria-labelledby="method-official" hidden>'+githubPluginPanel(chosen||runtime)+'</section>':""));
@@ -564,6 +652,11 @@ async function action(el){
  case "type":kind=id;render();break;
  case "add":addModal(id);break;
  case "add-method":setAddMethod(id);break;
+ case "github-use-account":await updateGithubAuth("gh",id,el);break;
+ case "github-disconnect":await updateGithubAuth("disconnect",id,el);break;
+ case "github-select-hosts":
+   for(const input of el.form.querySelectorAll('input[name="sharedHost"]:not(:disabled)'))input.checked=true;
+   break;
  case "github-refresh":
    el.disabled=true;
    try{await detectEnvironments();if(detectionError)throw Error(detectionError);if(dialog.open&&$("#method-official")){addModal();if($("#method-official"))setAddMethod("official")}}
@@ -610,6 +703,8 @@ document.addEventListener("submit",e=>{
  e.preventDefault();const form=e.target;
  try{
  if(form.id==="githubCredentialForm"){launchGithub(form).catch(problem);return}
+ if(form.id==="githubAuthForm"){updateGithubAuth("pat",form.dataset.target,form.querySelector('[type="submit"]'),form.elements.pat).catch(problem);return}
+ if(form.id==="githubSharedForm"){stageSharedGithub(form);return}
  if(form.id==="githubMcpForm"){stageGithubMcp(form);return}
  if(form.id==="manualMcpForm")saveManualMcp(form);
  if(form.id==="editForm")saveEdit(form);

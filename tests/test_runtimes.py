@@ -147,10 +147,10 @@ class RuntimeTests(unittest.TestCase):
     def test_github_stdio_offers_and_host_configs(self):
         tools = {name:str((self.home/name).resolve()) for name in ("github-mcp-server","docker")}
         with patch.object(m.shutil,"which",side_effect=tools.get):
-            self.assertEqual(m.github_local_server(),{"command":tools["github-mcp-server"],"args":["stdio"],"kind":"binary"})
+            server=m.github_local_server()
+            self.assertEqual(server,{"command":tools["github-mcp-server"],"args":["stdio"],"kind":"binary"})
             del tools["github-mcp-server"]
-            server = m.github_local_server()
-            self.assertEqual(server,{"command":tools["docker"],"args":["run","--rm","-i","ghcr.io/github/github-mcp-server"],"kind":"docker"})
+            self.assertIsNone(m.github_local_server())
             tools.clear()
             self.assertIsNone(m.github_local_server())
         hosts = ("claude-desktop","deepseek","zcode","cline-desktop","opencode")

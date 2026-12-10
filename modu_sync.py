@@ -24,6 +24,8 @@ import argparse
 import copy
 import errno
 import hashlib
+import http.client
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import plistlib
@@ -533,6 +535,10 @@ def encode_portable(args,fmt):
         return {"transport":"stdio","command":args[0],"args":args[1:]}
     return {"command":args[0],"args":args[1:]}
 
+def legacy_github_container(key,argv):
+    return bool(key=="github" and argv and re.split(r"[\\/]",argv[0])[-1].lower() in ("docker","docker.exe")
+                and argv[1:]==["run","--rm","-i","ghcr.io/github/github-mcp-server"])
+
 def present(row, fmt):
     conf=copy.deepcopy(row["config"])
     field=state_field(fmt)
@@ -645,6 +651,8 @@ class Manager:
                 e={**e,"config":encode_portable(args,r["format"])}
                 same=old and old["enabled"]==e["enabled"] and old["config"]==e["config"]
             if same:continue
+            if key=="github" and e["enabled"] and legacy_github_container(key,portable(e["config"],r.get("format") or "json")):
+                issues.append({"rt":rt,"key":key,"text":"请在 GitHub 统一授权面板将旧的容器配置改为直连"});continue
             if (old["rev"] if old else MISSING)!=e.get("rev"):
                 issues.append({"rt":rt,"key":key,"text":"本机与工作区同时发生变化"});continue
             if "cfg" not in r:
@@ -661,6 +669,8 @@ class Manager:
                 enabled=[(rt,row) for rt,row in entries if row["enabled"]]
                 if not enabled:continue
                 shapes=[portable(row["config"],snap[rt]["format"]) for rt,row in enabled]
+                if any(shape and ("--github-stdio" in shape or legacy_github_container(key,shape)) for shape in shapes):
+                    continue  # Shared authorization is configured only for the user's selected hosts.
                 if any(x is None for x in shapes) or any(x!=shapes[0] for x in shapes):
                     issues.append({"rt":"*","key":key,"text":"含专属字段或同名定义不同，跳过跨环境分发"});continue
                 for rt,r in snap.items():
@@ -817,10 +827,272 @@ def github_local_server():
     binary = shutil.which("github-mcp-server")
     if binary:
         return {"command":str(Path(binary).resolve()),"args":["stdio"],"kind":"binary"}
-    docker = shutil.which("docker")
-    if docker:
-        return {"command":str(Path(docker).resolve()),"args":["run","--rm","-i","ghcr.io/github/github-mcp-server"],"kind":"docker"}
     return None
+
+def shared_program(program):
+    """Use installed desktop tools rather than searching a host's project or working directory."""
+    if sys.platform == "win32":
+        system = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+        local = Path.home()/"AppData/Local"
+        roots = {
+            "vault": [root/gitdir/arch/"libexec/git-core/git-credential-wincred.exe"
+                      for root,gitdir in ((system,"Git"),(local,"Programs/Git")) for arch in ("ucrt64","mingw64")],
+            "gh": [system/"GitHub CLI/gh.exe",local/"Programs/GitHub CLI/gh.exe"],
+        }
+    elif sys.platform == "darwin":
+        roots = {k:[Path(prefix)/"bin"/k for prefix in ("/opt/homebrew","/usr/local")] for k in ("gh",)}
+        roots["vault"] = [Path(prefix)/"libexec/git-core/git-credential-osxkeychain" for prefix in (
+            "/Library/Developer/CommandLineTools/usr","/Applications/Xcode.app/Contents/Developer/usr",
+            "/opt/homebrew/opt/git","/usr/local/opt/git","/usr")]
+    else:
+        return None
+    return next((str(path.resolve()) for path in roots[program] if path.is_file() and os.access(path,os.X_OK)),None)
+
+
+def shared_env():
+    # A desktop host's custom Git settings must not select the credential source.
+    keep = ("SYSTEMROOT","WINDIR","SYSTEMDRIVE","USERPROFILE","HOME","LOCALAPPDATA","APPDATA","PROGRAMDATA",
+            "TEMP","TMP","TMPDIR","LANG","LC_ALL","USER","LOGNAME")
+    return {k:os.environ[k] for k in keep if k in os.environ}
+
+
+def vault_github(operation, record=None):
+    helper = shared_program("vault")
+    if not helper:
+        raise ValueError("请安装 Git 的系统凭证组件后重新检测。")
+    fields = "protocol=https\nhost=modu-github.invalid\nusername=modu\n"
+    if operation=="store":
+        fields += "password="+json.dumps(record,separators=(",",":"),ensure_ascii=True)+"\n"
+    try:
+        result = subprocess.run([helper,operation], input=(fields+"\n").encode(), capture_output=True,
+                                cwd=Path(helper).parent, env=shared_env(),timeout=15)
+    except (OSError,subprocess.TimeoutExpired):
+        raise ValueError("系统凭证库无法访问。") from None
+    if result.returncode:
+        raise ValueError("系统凭证库操作失败，请检查凭证库是否已解锁。")
+    if operation=="get":
+        for line in result.stdout.splitlines():
+            if line.startswith(b"password="):
+                try:
+                    entry=json.loads(line[9:])
+                    if (isinstance(entry,dict) and entry.get("mode") in ("gh","pat")
+                            and re.fullmatch(r"[A-Za-z0-9-]{1,39}",entry.get("login",""))):
+                        return entry
+                except (ValueError,TypeError):
+                    pass
+                raise ValueError("统一授权记录无法读取，请重新连接 GitHub。")
+    return None
+
+
+def shared_gh_token(login=None):
+    gh=shared_program("gh")
+    if not gh:raise ValueError("未找到 GitHub CLI，请使用个人访问令牌连接。")
+    cmd=[gh,"auth","token","--hostname","github.com"]
+    if login:cmd.extend(["--user",login])
+    try:
+        result=subprocess.run(cmd,capture_output=True,stdin=subprocess.DEVNULL,timeout=12,cwd=Path(gh).parent,env=shared_env())
+    except (OSError,subprocess.TimeoutExpired):
+        raise ValueError("无法读取本机 GitHub 登录。") from None
+    token=result.stdout.strip()
+    if result.returncode or not re.fullmatch(rb"[A-Za-z0-9_.-]{20,512}",token):
+        raise ValueError("没有可复用的 GitHub 登录，请登录 GitHub CLI 或使用个人访问令牌。")
+    return token.decode("ascii")
+
+
+def github_account(token):
+    # A fixed HTTPS origin with no redirect handling keeps credentials on api.github.com.
+    import http.client
+    conn=http.client.HTTPSConnection("api.github.com",timeout=12)
+    try:
+        conn.request("GET","/user",headers={"Authorization":"Bearer "+token,"User-Agent":"Modu-Desktop","Accept":"application/vnd.github+json"})
+        response=conn.getresponse()
+        if response.status in (401,403):
+            raise ValueError("GitHub 拒绝了本次授权，请检查凭证和账号访问权限。")
+        if response.status!=200:
+            raise ValueError("GitHub 暂时无法验证账号，请稍后重试。")
+        login=json.loads(response.read(65536)).get("login")
+        if not isinstance(login,str) or not re.fullmatch(r"[A-Za-z0-9-]{1,39}",login):
+            raise ValueError("无法确认 GitHub 账号。")
+        return login
+    except (OSError,http.client.HTTPException):
+        raise ValueError("无法连接 GitHub 验证账号，请检查网络。") from None
+    finally:
+        conn.close()
+
+
+def shared_github_status():
+    supported=bool(shared_program("vault"))
+    entry=None
+    issue=""
+    if supported:
+        try:entry=vault_github("get")
+        except ValueError as err:issue=str(err)
+    return {"supported":supported,"gh":bool(shared_program("gh")),"login":entry["login"] if entry else "",
+            "mode":entry["mode"] if entry else "", "issue":issue, "server":"https://api.githubcopilot.com/mcp/",
+            "config":{"command":sys.executable,"args":["-I",str(Path(__file__).resolve()),"--github-stdio"]}}
+
+
+def authorize_github(args):
+    mode=args.get("mode")
+    if mode=="disconnect":
+        vault_github("erase")
+        if vault_github("get") is not None:raise ValueError("系统凭证库尚未移除 Modu 授权。")
+    else:
+        if mode=="gh":
+            token=shared_gh_token()
+        elif mode=="pat":
+            token=args.get("pat")
+            if not isinstance(token,str) or not re.fullmatch(r"(?:github_pat_|ghp_)[A-Za-z0-9_]{20,240}",token):
+                raise ValueError("请输入有效的 GitHub 个人访问令牌。")
+        else:
+            raise ValueError("未知的 GitHub 授权方式。")
+        login=github_account(token)
+        verify_github_mcp(token)
+        record={"mode":mode,"login":login,"revision":secrets.token_hex(16)}
+        if mode=="pat":record["pat"]=token
+        vault_github("store",record)
+        if (vault_github("get") or {}).get("revision")!=record["revision"]:
+            raise ValueError("系统凭证库未保存本次授权。")
+    return shared_github_status()
+
+
+def github_rpc_messages(response):
+    kind=response.headers.get_content_type()
+    if kind=="application/json":
+        data=response.read(LIMIT+1)
+        if len(data)>LIMIT:raise ValueError("GitHub MCP 响应过大。")
+        yield json.loads(data)
+    elif kind=="text/event-stream":
+        data=[];size=0
+        while True:
+            line=response.readline(LIMIT+1)
+            if len(line)>LIMIT:raise ValueError("GitHub MCP 事件过大。")
+            value=line.rstrip(b"\r\n")
+            if not value:
+                if data:yield json.loads(b"\n".join(data))
+                data=[];size=0
+                if not line:break
+            elif value.startswith(b"data:"):
+                piece=value[5:].removeprefix(b" ")
+                size+=len(piece)+1
+                if size>LIMIT:raise ValueError("GitHub MCP 事件过大。")
+                if piece or data:data.append(piece)
+    else:
+        raise ValueError("GitHub MCP 返回了未知的响应格式。")
+
+
+class GithubRemote:
+    """Bridge newline-delimited stdio to the fixed GitHub.com Streamable HTTP endpoint."""
+    def __init__(self):
+        self.session=""
+        self.version=""
+
+    def headers(self,token):
+        headers={"Authorization":"Bearer "+token,"Accept":"application/json, text/event-stream",
+                 "Content-Type":"application/json","User-Agent":"Modu-Desktop"}
+        if self.session:headers["Mcp-Session-Id"]=self.session
+        if self.version:headers["MCP-Protocol-Version"]=self.version
+        return headers
+
+    def post(self,token,message,emit):
+        headers=self.headers(token)
+        method=message.get("method")
+        if isinstance(method,str) and re.fullmatch(r"[\w./-]{1,120}",method,flags=re.ASCII):
+            headers["Mcp-Method"]=method
+            params=message.get("params")
+            name=params.get("name") if isinstance(params,dict) else None
+            if isinstance(name,str) and re.fullmatch(r"[\w.-]{1,128}",name,flags=re.ASCII):headers["Mcp-Name"]=name
+        conn=http.client.HTTPSConnection("api.githubcopilot.com",timeout=60)
+        try:
+            conn.request("POST","/mcp/",json.dumps(message,ensure_ascii=True).encode(),headers)
+            response=conn.getresponse()
+            if response.status in (401,403):
+                raise ValueError("GitHub MCP 拒绝访问，请检查账号权限或更换 PAT。")
+            if response.status==404 and self.session:raise ValueError("GitHub MCP 会话已失效，请重连宿主。")
+            request=method is not None and "id" in message
+            if response.status==202 and not request:return
+            if response.status!=200:raise ValueError("GitHub MCP 请求失败（HTTP "+str(response.status)+"）。")
+            if method=="initialize":
+                self.session=response.getheader("Mcp-Session-Id","")
+            for item in github_rpc_messages(response):
+                if not isinstance(item,dict) or item.get("jsonrpc")!="2.0":raise ValueError("GitHub MCP 响应格式无效。")
+                matched=request and item.get("id")==message["id"] and ("result" in item or "error" in item)
+                if matched and method=="initialize" and isinstance(item.get("result"),dict):
+                    self.version=item["result"].get("protocolVersion","")
+                emit(item)
+                if matched:return
+            if request:raise ValueError("GitHub MCP 未返回请求结果。")
+        except (OSError,http.client.HTTPException):
+            raise ValueError("无法连接 GitHub 官方 MCP 服务。") from None
+        finally:
+            conn.close()
+
+    def close(self,token):
+        if not self.session:return
+        conn=http.client.HTTPSConnection("api.githubcopilot.com",timeout=3)
+        try:
+            conn.request("DELETE","/mcp/",headers=self.headers(token))
+            conn.getresponse().close()
+        except (OSError,http.client.HTTPException):
+            pass
+        finally:
+            conn.close()
+
+
+def verify_github_mcp(token):
+    remote=GithubRemote()
+    def ask(number,method,params):
+        reply=[]
+        remote.post(token,{"jsonrpc":"2.0","id":number,"method":method,"params":params},reply.append)
+        return next((item["result"] for item in reply if item.get("id")==number and isinstance(item.get("result"),dict)),{})
+    try:
+        if not ask(1,"initialize",{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"Modu","version":"1"}}).get("protocolVersion"):
+            raise ValueError("GitHub MCP 握手未成功。")
+        remote.post(token,{"jsonrpc":"2.0","method":"notifications/initialized"},lambda item:None)
+        if not isinstance(ask(2,"tools/list",{}).get("tools"),list):raise ValueError("账号无法访问 GitHub MCP 工具清单。")
+    finally:
+        remote.close(token)
+
+
+def run_shared_github():
+    entry=vault_github("get")
+    if not entry:raise ValueError("请先在 Modu 中连接 GitHub 账号。")
+    token=shared_gh_token(entry["login"]) if entry["mode"]=="gh" else entry.get("pat")
+    if not isinstance(token,str) or not token:raise ValueError("请重新连接 GitHub 账号。")
+    remote=GithubRemote()
+    output_lock=threading.Lock()
+    slots=threading.BoundedSemaphore(16)
+    def emit(obj):
+        data=json.dumps(obj,ensure_ascii=False,separators=(",",":")).encode()+b"\n"
+        with output_lock:
+            sys.stdout.buffer.write(data);sys.stdout.buffer.flush()
+    def dispatch(message):
+        try:
+            current=vault_github("get")
+            if not current or current["revision"]!=entry["revision"]:
+                raise ValueError("Modu 的 GitHub 授权已更改，请重启服务。")
+            remote.post(token,message,emit)
+        except (ValueError,KeyError) as err:
+            if "id" in message and "method" in message:
+                emit({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32000,"message":str(err)}})
+    try:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            while line:=sys.stdin.buffer.readline(LIMIT+1):
+                if len(line)>LIMIT:raise ValueError("MCP 请求过大。")
+                try:message=json.loads(line)
+                except ValueError:message=None
+                if not isinstance(message,dict) or message.get("jsonrpc")!="2.0":
+                    emit({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"无效的 MCP 请求"}})
+                    continue
+                if "method" not in message or message.get("method") in ("initialize","notifications/initialized","notifications/cancelled"):
+                    dispatch(message)
+                else:
+                    slots.acquire()
+                    pool.submit(dispatch,message).add_done_callback(lambda done:slots.release())
+    finally:
+        remote.close(token)
+    return 0
+
 
 def github_targets(manager, detected):
     targets = []
@@ -849,7 +1121,13 @@ def launch_github_hosts(manager, args):
     if (not isinstance(chosen,list) or not 1 <= len(chosen) <= len(GITHUB_ENV)
             or not all(isinstance(rt,str) and rt in GITHUB_ENV for rt in chosen) or len(set(chosen)) != len(chosen)):
         raise ValueError("请选择支持 GitHub 插件的桌面应用。")
-    token = args.get("pat") or os.environ.get("MODU_GITHUB_PAT")
+    if args.get("useShared") is True:
+        entry=vault_github("get")
+        if not entry or entry["mode"]!="pat":
+            raise ValueError("请先在 Modu 中连接共享 PAT。")
+        token=entry.get("pat")
+    else:
+        token = args.get("pat") or os.environ.get("MODU_GITHUB_PAT")
     if not isinstance(token,str) or not re.fullmatch(r"(?:github_pat_|ghp_)[A-Za-z0-9_]{20,240}",token):
         raise ValueError("请输入 GitHub 个人访问令牌，或在启动 Modu 前设置 MODU_GITHUB_PAT。")
     available = {t["id"] for t in github_targets(manager,manager.detect()["runtimes"]) if t["canLaunch"]}
@@ -924,8 +1202,13 @@ def start_server(folder, specs, port=47635):
                     detection["githubPlugin"] = {
                         "targets": github_targets(manager,detection["runtimes"]),
                         "hasCredential": bool(os.environ.get("MODU_GITHUB_PAT")),
-                        "localServer": github_local_server()}
+                        "localServer": github_local_server(),
+                        "sharedAuth": shared_github_status()}
                     return self.api(200,{"scope":"desktop",**detection})
+                if self.path=="/api/github-auth":
+                    with manager.lock:
+                        shared=authorize_github(args)
+                    return self.api(200,{"scope":"desktop","sharedAuth":shared})
                 if self.path=="/api/github-launch":
                     results=launch_github_hosts(manager,args)
                     return self.api(200,{"scope":"desktop","results":results})
@@ -955,6 +1238,12 @@ def start_launcher(folder, specs, port=None):
 
 
 def main():
+    if sys.argv[1:]==["--github-stdio"]:
+        try:
+            raise SystemExit(run_shared_github())
+        except (ValueError,OSError) as err:
+            print(str(err),file=sys.stderr)
+            raise SystemExit(1)
     parser=argparse.ArgumentParser(description="Modu 本机同步")
     parser.add_argument("--port",type=int)
     parser.add_argument("--no-browser",action="store_true")
