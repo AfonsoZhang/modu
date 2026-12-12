@@ -33,7 +33,8 @@ def page():
     template = template.replace('<link rel="stylesheet" href="./styles.css">', f"<style>{css}</style>")
     template = template.replace("</head>", f'<script type="text/plain" id="native-helper">{bridge}</script></head>')
     template = template.replace("</body>", f"<script>\n{scripts}\n</script></body>")
-    assets = [WEB / "mark.svg", WEB / "stack.svg", *sorted((WEB / "runtime-icons").glob("*"))]
+    assets = [WEB / "mark.svg", *sorted((WEB / "runtime-icons").glob("*")),
+              *sorted((WEB / "extension-icons").glob("*.svg"))]
     for asset in assets:
         reference = "./" + asset.relative_to(WEB).as_posix()
         mime = {".svg": "image/svg+xml", ".png": "image/png"}[asset.suffix]

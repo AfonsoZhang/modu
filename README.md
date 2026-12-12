@@ -22,6 +22,19 @@ macOS 或 Linux 如使用 `python3`，将命令中的 `python` 换成 `python3`�
 
 扩展库显示用户安装的宿主插件和独立配置的 MCP 服务。插件包内的 Skill、命令和 Hook 随插件整体管理。宿主预置项及独立 Skill 不进入扩展库或同步计划。
 
+### 跨宿主查看安装状态
+
+打开「全部扩展」后，每一行列出所有检测到的桌面宿主。卡片视图也保留所有宿主。点击宿主状态可查看检测依据和可用的官方入口。相同类型、来源可核实的同款服务会合并显示，原生插件和独立 MCP 保留为两类记录。
+
+| 状态 | 含义 |
+|---|---|
+| 已安装 / 未安装 | 本机用户插件清单中有记录 / 没有记录。停用的插件仍计入已安装。 |
+| 已配置 / 未配置 | 本机独立 MCP 配置中有记录 / 没有记录。未测试服务是否可连接。 |
+| 待同步 | 本地工作区有修改，尚未写入目标宿主。 |
+| 待核对 / 无法确认 | 插件由账号管理、当前宿主不提供可读清单，或本次读取不完整。 |
+
+[Claude 插件保存在登录账号中](https://support.claude.com/en/articles/13837440-use-plugins-in-claude)。Modu 只读取 Claude Desktop 本地 MCP。可在 [Claude Customize](https://claude.ai/customize) 核对账号插件。选择一个宿主和「未安装 / 未配置」可查看该宿主缺少的扩展。点击「全部扩展」清除宿主、类型、状态和搜索条件。查看状态不会自动安装或同步。
+
 ## GitHub 统一授权
 
 打开 **添加扩展 → GitHub 官方扩展**，选择「使用本机 GitHub 登录」，或输入一次 GitHub PAT。Modu 向 GitHub 验证账号，并在官方托管 MCP 上完成握手、读取工具清单后保存授权。若现有登录缺少 MCP 权限，可换用有相应仓库权限的 PAT。
@@ -60,9 +73,9 @@ macOS 或 Linux 如使用 `python3`，将命令中的 `python` 换成 `python3`�
 | --- | --- |
 | Codex Desktop、WorkBuddy | 用户 MCP 和已注册的用户插件。插件启停由宿主管理。 |
 | OpenCode Desktop、Antigravity App | 用户 MCP 和受支持的插件清单 |
-| DeepSeek Harness Desktop | 通过官方 MCP Manager 注册的 Modu 服务 |
+| DeepSeek Harness Desktop | 桌面 profile 注册且有安装清单的外部插件，以及通过官方 MCP Manager 注册的 Modu 服务 |
 | Claude Desktop、Cline Desktop | 用户 MCP |
-| ZCode | 用户级 MCP 服务。原生配置为空时，读取桌面端实际使用的共享 MCP 清单。 |
+| ZCode | 已登记且本机有安装清单的用户插件及用户级 MCP 服务。原生配置为空时，读取桌面端实际使用的共享 MCP 清单。 |
 
 同步范围限于独立桌面 Agent，排除所有 IDE，包括自带 Agent 的 Cursor、Kiro 和 Windsurf。
 

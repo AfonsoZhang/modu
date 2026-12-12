@@ -18,8 +18,8 @@ const runtimeGuides = {
  antigravity:["插件清单 · MCP 服务","https://antigravity.google/docs/customization-discovery/"],
  "claude-desktop":["MCP","https://modelcontextprotocol.io/docs/develop/connect-local-servers"],
  "cline-desktop":["MCP","https://docs.cline.bot/getting-started/installing-cline"],
- zcode:["用户级 MCP 服务","https://zcode.z.ai/cn/docs/mcp-services"],
- deepseek:["MCP 服务（官方 MCP Manager）","https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/mcp/mcp-manager"]
+ zcode:["用户插件 · MCP 服务","https://zcode.z.ai/cn/docs/mcp-services"],
+ deepseek:["桌面插件 · MCP 服务（官方 MCP Manager）","https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/mcp/mcp-manager"]
 };
 const defaultArt = {MCP:["box","mint"],Plugin:["puzzle","blue"]};
 const typeLabels = {MCP:"MCP 服务",Plugin:"宿主插件"};
@@ -30,7 +30,7 @@ function freshDatabase(){return {schema:1,active:"personal",spaces:{personal:bla
 function isObject(value){return value!==null&&typeof value==="object"&&!Array.isArray(value)}
 function hostPath(path){
  const normalized=String(path||"").replaceAll("\\","/");
- return /(?:^|\/)(?:(?:[\w-]*skills\/)?\.system|(?:plugins\/cache|cache|plugins)\/(?:openai-bundled|openai-primary-runtime)|(?:resources\/)?plugins\/workbuddy-builtin|skills-cursor)(?:\/|$)/i.test(normalized);
+ return /(?:^|\/)(?:(?:[\w-]*skills\/)?\.system|(?:plugins\/cache|cache|plugins)\/(?:openai-bundled|openai-primary-runtime)|(?:resources\/)?plugins\/workbuddy-builtin|resources\/cua_node\/bin|skills-cursor)(?:\/|$)/i.test(normalized);
 }
 function hostMetadata(item){
  if(!item)return false;

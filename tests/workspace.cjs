@@ -2,7 +2,7 @@ const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/st
 const dist=path.resolve(__dirname,"../web"),events={},elements=new Map(),storage=new Map();
 function el(k){if(!elements.has(k))elements.set(k,{innerHTML:"",textContent:"",classList:{add(){},remove(){}},addEventListener(){},setAttribute(){},showModal(){this.open=true},close(){this.open=false}});return elements.get(k)}
 const ctx={console,assert,JSON,structuredClone,crypto:webcrypto,setTimeout,clearTimeout,URL,Blob,document:{querySelector:el,addEventListener:(k,fn)=>events[k]=fn,body:el("body")},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},window:{addEventListener(){},scrollTo(){}}};vm.createContext(ctx);
-for(const file of ["icons.js","model.js","sync.js","app.js"])vm.runInContext(fs.readFileSync(path.join(dist,file),"utf8"),ctx,{filename:file});
+for(const file of ["icons.js","model.js","sync.js","official.js","coverage.js","app.js"])vm.runInContext(fs.readFileSync(path.join(dist,file),"utf8"),ctx,{filename:file});
 const run=s=>vm.runInContext(s,ctx);
 (async()=>{
 assert.equal(run("db.active"),"personal");assert.equal(run("space().entries.length"),0);
@@ -92,9 +92,32 @@ run('change(s=>{s.entries=[]},"test")');
 await run('importFile({name:"settings.json",size:99,text:async()=>JSON.stringify({other:{keep:true},mcpServers:{fs:{command:"local-server",args:["x"]}}})},["workbuddy"],{owner:"workbuddy",handle:{name:"settings.json"}})');
 assert.equal(run("db.active"),"personal");assert.equal(run("space().entries.length"),1);assert.equal(run('mcpEntries(space(),"workbuddy").fs.command'),"local-server");
 run('change(s=>{s.entries[0].bindings[0].enabled=false},"test")');assert.equal(run('Object.keys(mcpEntries(space(),"workbuddy")).length'),0);assert.equal(run('writePlan("workbuddy",attachments.get("workbuddy")).removed[0]'),"fs");assert.equal(run('JSON.parse(writePlan("workbuddy",attachments.get("workbuddy")).text).other.keep'),true);
+// Single-target imports must produce the same native HTTP definitions as the manual form.
+ctx.remoteFile={name:"remote.json",text:async()=>JSON.stringify({mcpServers:{web:{url:http.url}}})};
+for(const rt of remoteHosts){
+ ctx.singleHost=rt;
+ await run('importFile(remoteFile,[singleHost])');
+}
+const singleEdits=JSON.parse(run('JSON.stringify(editsForNative(unpack(localStorage.getItem(key)).spaces.personal).edits.filter(e=>e.key==="web"))'));
+assert.deepEqual(singleEdits,edits.map(e=>({...e,key:"web"})));
+run('inventoryReports.set("claude-desktop",{status:"ready",format:"json",issues:[]})');
+await run('importFile(remoteFile,["claude-desktop"])');
+assert.match(el("#dialog").innerHTML,/web（远程配置不兼容）/);
+assert.equal(run('Object.hasOwn(mcpEntries(space(),"claude-desktop"),"web")'),false);
+run('inventoryReports.set("claude-desktop",{status:"absent",issues:[]})');
+// A native read-back must preserve the source URL shape and any skipped names already in the workspace.
+const mixedRemote={mcpServers:{extra:{serverUrl:http.url},web:{url:http.url,headers:{"X-Test":"keep"}},bad:{url:"file:///tmp/test"}}};
+ctx.mixedFile={name:"mixed.json",text:async()=>JSON.stringify(mixedRemote)};
+await run('importFile(mixedFile,["deepseek"],{owner:"deepseek",handle:{}})');
+assert.match(el("#dialog").innerHTML,/web（远程配置不兼容）/);
+assert.match(el("#dialog").innerHTML,/bad（需要完整的 HTTP 或 HTTPS 地址）/);
+assert.deepEqual(JSON.parse(run('JSON.stringify(mcpEntries(space(),"deepseek").web)')),{url:http.url});
+run('change(s=>settleNative(s,[{id:"deepseek",format:"dsh",status:"ready",issues:[],rows:[{name:"extra",key:"extra",type:"MCP",config:remoteDefinition("deepseek","https://example.test/mcp"),enabled:true,rev:"test"}]}]),"test")');
+const writeBack=run('writePlan("deepseek",attachments.get("deepseek"))');
+assert.deepEqual(JSON.parse(writeBack.text),mixedRemote);
+assert.deepEqual([...writeBack.keys],["extra"]);
+run('attachments.delete("deepseek")');
 // One read fans out in one workspace change; only the chosen owner can write back.
-await run('importFile({name:"remote.json",size:80,text:async()=>JSON.stringify({mcpServers:{web:{url:"https://example.test/mcp"}}})},["zcode"])');
-assert.deepEqual(JSON.parse(run('JSON.stringify(editsForNative(space()).edits.find(e=>e.rt==="zcode").config)')),{type:"http",url:"https://example.test/mcp"});
 const targets=["workbuddy","codex","antigravity"];
 const boxes=targets.map(value=>({value,checked:value==="workbuddy"}));
 boxes.push({value:"claude-desktop",checked:false,disabled:true});
@@ -220,5 +243,63 @@ run('nativeRequest=async(route,body)=>{assert.equal(route,"github-auth");assert.
 await run('updateGithubAuth("pat","codex",authButton,authInput)');
 assert.equal(patInput.value,"");assert.equal(authButton.disabled,false);
 assert.ok(!run("JSON.stringify([db,githubPlugin])").includes(samplePat));
+
+// Coverage is a read-only cross product. No implicit installation or synchronization.
+const hosts=["codex","workbuddy","antigravity","zcode","deepseek","claude-desktop"];
+ctx.coverageHosts=hosts;
+run(`
+ db=freshDatabase();resetFilters();legacyLauncher=false;
+ detectedEnvironments=new Map(coverageHosts.map(id=>[id,{id,status:"installed"}]));
+ const reports=coverageHosts.map(id=>({id,status:"ready",format:"json",issues:[],rows:[],pluginInventory:id!=="claude-desktop"}));
+ reports[0].rows.push({type:"Plugin",name:"figma",key:"plugins/figma@openai-curated",path:"plugins/figma@openai-curated",enabled:false,rev:"one"});
+ reports[2].rows.push({type:"Plugin",name:"design",key:"plugins/figma/plugin.json",path:"plugins/figma/plugin.json",sourceMarket:"antigravity-plugins-partners",enabled:false,enabledKnown:false,rev:"two"});
+ reports[1].rows.push({type:"MCP",name:"demo",key:"demo",config:{command:"node"},enabled:true,rev:"original"});
+ recordInventory(reports);settleNative(space(),reports);
+ view="list";render();
+`);
+const initial=run("JSON.stringify(space())");
+const catalog=()=>el("#results").innerHTML;
+assert.equal(run("coverageRows().length"),2);
+assert.equal((catalog().match(/data-state=/g)||[]).length,12);
+assert.match(catalog(),/已安装 2\/6/);
+assert.match(catalog(),/已停用/);
+assert.match(catalog(),/启用状态待确认/);
+assert.match(catalog(),/claude.ai\/customize/);
+assert.doesNotMatch(catalog(),/Cline Desktop|OpenCode Desktop/);
+assert.equal((catalog().match(/data-state="missing"/g)||[]).length,8);
+assert.equal((catalog().match(/data-state="unknown"/g)||[]).length,1);
+assert.equal((catalog().match(/data-state="disabled"/g)||[]).length,1);
+assert.equal(run('JSON.stringify(editsForNative(space()).edits)'),"[]");
+run('runtime="workbuddy";render()');
+assert.equal((catalog().match(/data-state=/g)||[]).length,6);
+assert.doesNotMatch(catalog(),/Figma/);
+run('status="missing";render()');
+assert.match(catalog(),/Figma/);
+assert.doesNotMatch(catalog(),/已配置 1\/6/);
+run('query="nothing";kind="Plugin";render()');
+await run('action({dataset:{act:"type",id:""}})');
+assert.equal(run("runtime+kind+query+status"),"");
+await run('action({dataset:{act:"view",id:"grid"}})');
+assert.equal((catalog().match(/class="host-cell card-cell"/g)||[]).length,12);
+assert.equal(run("JSON.stringify(space())"),initial);
+run('details(space().entries[0].id,"workbuddy")');
+assert.equal((el("#dialog").innerHTML.match(/class="host-detail(?: selected)?"/g)||[]).length,6);
+run('inventoryReports.get("zcode").issues.push("unreadable");render()');
+assert.equal((catalog().match(/data-state="unknown"/g)||[]).length,3);
+run('mergeMcpBindings(space(),"draft",[{runtime:"codex",key:"draft",config:{command:"node"},enabled:true}]);status="pending";render()');
+assert.equal((catalog().match(/data-state="pending"/g)||[]).length,1);
+assert.match(catalog(),/已配置 0\/6/);
+assert.ok(run('hostMcp({command:"C:/App/resources/cua_node/bin/node.exe"})'));
+assert.ok(run('hostMcp({command:"/App/Resources/cua_node/bin/node"})'));
+assert.ok(!run('hostMcp({command:"/app/resources/cua_node/binaries/node"})'));
+run('const nativeEntry=space().entries.find(e=>e.name==="demo");configModal(nativeEntry.id,"workbuddy")');
+assert.match(el("#dialog").innerHTML,/name="key" required readonly/);
+assert.doesNotMatch(el("#dialog").innerHTML,/data-act="detach"/);
+run('delete nativeEntry.bindings[0].key;delete nativeEntry.bindings[0].config;settleNative(space(),reports)');
+assert.equal(run('nativeEntry.bindings[0].config.command'),"node");
+run('editModal(nativeEntry)');
+assert.doesNotMatch(el("#dialog").innerHTML,/type="checkbox"/);
+console.log("PASS six-host matrix, cards, installed vs disabled, unknown inventory, drafts, alias grouping and scope reset");
+require("./official.cjs");
 console.log("PASS workspace migration, extension scope, filtering, persistence, MCP export/diff and plugin manifests");
 })().catch(e=>{console.error(e);process.exitCode=1});

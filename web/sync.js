@@ -70,7 +70,7 @@ function environmentStrip(){
  const title=detectionBusy?"正在检测桌面应用和扩展…":detectionError?"本机检测未完成":nativeToken?summary:"未连接本机启动器";
  const note=[detectionError, ...(detectionWarnings||[]), detectionTime&&"上次检测 "+detectionTime].filter(Boolean).join(" · ");
  const action=detectionBusy?'<button class="outline" disabled>检测中</button>':button("detect",nativeToken?"重新检测":"如何检测","search");
- return '<section class="environment-strip" id="environmentStrip" aria-label="本机环境"><div role="status"><strong>'+esc(title)+'</strong>'+
+ return '<section class="environment-strip'+(nativeToken&&detectedEnvironments&&!detectionBusy&&!detectionError?" connected":"")+'" id="environmentStrip" aria-label="本机环境"><div role="status"><strong>'+esc(title)+'</strong>'+
  (note?'<small>'+esc(note)+'</small>':!nativeToken?'<small>'+esc(launcherHint())+'</small>':"")+'</div><div class="buttons">'+
  (page!=="runtimes"?button("nav","查看环境","","ghost","runtimes"):"")+action+'</div></section>';
 }
@@ -178,7 +178,9 @@ function settleNative(s,reports,done=[],adopt=false){
          if(nativeValue({...b,config:converted})===nativeValue(candidate))differing=false;
        }
      }
-     if(row.type==="MCP"&&b&&differing&&!completed.has(code)&&!adopt&&((b.native&&nativeValue(b)!==b.native.base)||(!b.native&&row.type==="MCP")))continue;
+     // Recover native keys detached or renamed by the old editor.
+     const validEdit=b&&(!b.native||(b.key===b.native.key&&isObject(b.config)));
+     if(row.type==="MCP"&&validEdit&&differing&&!completed.has(code)&&!adopt&&(!b.native||nativeValue(b)!==b.native.base))continue;
      if(!e){
        e=s.entries.find(x=>x.name===row.name&&x.type===row.type&&!x.bindings.some(i=>i.runtime===rt));
        if(!e){const [glyph,color]=artFor(row.type);e={id:uid(),name:row.name,type:row.type,description:"",glyph,color,version:"",created:Date.now(),bindings:[]};s.entries.push(e)}

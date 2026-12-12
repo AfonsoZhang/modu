@@ -421,8 +421,88 @@ def plugin_registry(path):
         raise ValueError("插件索引格式无效")
     return data
 
+def plugin_row(key, name, enabled):
+    identity = "plugins/" + key
+    row = {"key":identity, "path":identity, "type":"Plugin", "name":name, "enabled":enabled is True,
+           "rev":digest(canonical([key,enabled]).encode())}
+    if not isinstance(enabled, bool):
+        row["enabledKnown"] = False
+    return row
+
+def zcode_plugins(spec):
+    """ZCode's official cache also contains preloads with no user registration."""
+    root = spec["root"] / "cli" / "plugins"
+    records = plugin_registry(root / "installed_plugins.json").get("plugins", [])
+    if not isinstance(records, list):
+        raise ValueError("ZCode 安装记录格式无效")
+    if not records:
+        return []
+    settings = plugin_registry(spec["config"]).get("plugins", {})
+    enabled = settings.get("enabledPlugins", {})
+    suppressed = settings.get("suppressedBuiltins", [])
+    cache = (root / "cache").resolve()
+    rows = {}
+    for item in records:
+        if not isinstance(item, dict) or item.get("scope") != "user" or host_mcp(item):
+            continue
+        key, location = item.get("id"), item.get("installPath")
+        if (not isinstance(key, str) or not re.fullmatch(r"[\w-][\w.-]*@[\w-][\w.-]*", key)
+                or key in suppressed or not isinstance(location, str)):
+            continue
+        name, market = key.split("@")
+        package = Path(location)
+        if (item.get("name") != name or not package.is_absolute()
+                or not package.is_relative_to(root / "cache" / market / name)
+                or not package.resolve().is_relative_to(cache / market / name)):
+            continue
+        for folder in (".zcode-plugin", ".claude-plugin", ".codex-plugin"):
+            path = package / folder / "plugin.json"
+            if not safe_file(path) or not path.resolve().is_relative_to(package.resolve()):
+                continue
+            manifest = plugin_registry(path)
+            if manifest.get("name") == name and not host_mcp(manifest):
+                rows[key] = plugin_row(key, name, enabled.get(key) is True)
+            break
+    return list(rows.values())
+
+def deepseek_plugins(spec):
+    """Only explicit desktop dependencies with DSH bundle metadata are user plugins."""
+    profile = spec["config"].parent
+    package = plugin_registry(profile / "package.json")
+    dependencies = package.get("dependencies", {})
+    bundles = package.get("dsh", {}).get("profile", {}).get("bundles", [])
+    if not isinstance(dependencies, dict) or not isinstance(bundles, list):
+        raise ValueError("DeepSeek 桌面插件索引格式无效")
+    modules = profile / "node_modules"
+    rows = []
+    for name, version in dependencies.items():
+        if (name in {"@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"}
+                or not isinstance(version, str) or not version
+                or not re.fullmatch(r"(?:@[\w-][\w.-]*/)?[\w-][\w.-]*", name)):
+            continue
+        path = modules / name / "package.json"
+        if not safe_file(path) or not path.resolve().is_relative_to(modules.resolve()):
+            continue
+        manifest = plugin_registry(path)
+        if manifest.get("name") != name or host_mcp(manifest):
+            continue
+        patch = manifest.get("dsh", {}).get("bundle", {}).get("patch")
+        patches = patch if isinstance(patch, list) else [patch]
+        if patches and all(isinstance(p, str) and p.strip() for p in patches):
+            rows.append(plugin_row(name, name, name in bundles))
+    return rows
+
+PLUGIN_REGISTRIES = {"codex","workbuddy","zcode","deepseek"}
+
+def has_plugin_inventory(rt, spec):
+    return rt in PLUGIN_REGISTRIES or bool(spec["dirs"].get("plugins"))
+
 def registered_plugins(rt, spec, config):
     """Match user registrations with installed manifests; a cached version alone is insufficient."""
+    if rt == "zcode":
+        return zcode_plugins(spec)
+    if rt == "deepseek":
+        return deepseek_plugins(spec)
     root = spec["root"] / "plugins"
     cache = root / "cache"
     if not cache.is_dir():
@@ -460,15 +540,10 @@ def registered_plugins(rt, spec, config):
         if not any(path.resolve().is_relative_to(cache.resolve() / market / name) and safe_file(path)
                    and not host_mcp(plugin_registry(path)) for path in manifests):
             continue
-        identity = "plugins/" + key
-        row = {"key":identity, "path":identity, "type":"Plugin", "name":name, "enabled":enabled is True,
-               "rev":digest(canonical([key,enabled]).encode())}
-        if not isinstance(enabled, bool):
-            row["enabledKnown"] = False
-        rows.append(row)
+        rows.append(plugin_row(key, name, enabled))
     return rows
 
-HOST_PATH = re.compile(r"(?:^|/)(?:(?:[\w-]*skills/)?\.system|(?:plugins/cache|cache|plugins)/(?:openai-bundled|openai-primary-runtime)|(?:resources/)?plugins/workbuddy-builtin|\.cursor/skills-cursor)(?:/|$)",re.I)
+HOST_PATH = re.compile(r"(?:^|/)(?:(?:[\w-]*skills/)?\.system|(?:plugins/cache|cache|plugins)/(?:openai-bundled|openai-primary-runtime)|(?:resources/)?plugins/workbuddy-builtin|resources/cua_node/bin|\.cursor/skills-cursor)(?:/|$)",re.I)
 
 def host_mcp(conf):
     if not isinstance(conf,dict):
@@ -510,6 +585,22 @@ def plugin_manifests(spec):
             break
     return rows, excluded
 
+def antigravity_markets(spec, rows):
+    """A directory name alone does not establish the marketplace of a plugin."""
+    registry = plugin_registry(spec["root"] / "config.json").get("plugins", {})
+    if not isinstance(registry, dict):
+        raise ValueError("Antigravity 插件索引格式无效")
+    for row in rows:
+        name = row["name"]
+        record = registry.get(name)
+        source = record.get("installedFrom") if isinstance(record, dict) else None
+        if not isinstance(source, dict):
+            continue
+        market = source.get("marketplace")
+        if (market in ("antigravity-plugins-official", "antigravity-plugins-partners")
+                and source.get("id") == f"{market}/plugin/{name}"):
+            row["sourceMarket"] = market
+
 
 def portable(config, fmt):
     # Only the lossless shared stdio subset; runtime-specific options stay local.
@@ -534,6 +625,15 @@ def encode_portable(args,fmt):
     if fmt=="dsh":
         return {"transport":"stdio","command":args[0],"args":args[1:]}
     return {"command":args[0],"args":args[1:]}
+
+def distribution_sources(snapshot):
+    """Include unportable services so an incompatible namesake invalidates a preview."""
+    groups = {}
+    for rt, rec in snapshot.items():
+        for row in rec["rows"]:
+            if row["type"] == "MCP" and row["enabled"]:
+                groups.setdefault(row["key"], {})[rt] = portable(row["config"], rec["format"])
+    return groups
 
 def legacy_github_container(key,argv):
     return bool(key=="github" and argv and re.split(r"[\\/]",argv[0])[-1].lower() in ("docker","docker.exe")
@@ -571,6 +671,7 @@ class Manager:
             limited = profile_limited or app_limited or bool(app_id and warnings)
             status = "installed" if application else "profile" if profile else "unknown" if limited else "absent"
             reports.append({"id":rt, "name":spec.get("name",NAMES.get(rt,rt)), "platform":"desktop",
+                            "pluginInventory":bool(profile) and has_plugin_inventory(rt,spec),
                             "kind":"standalone-agent","status":status, "application":application,"profile":profile})
         return {"runtimes":reports,"warnings":warnings}
 
@@ -581,6 +682,7 @@ class Manager:
             record={"id":rt,"platform":"desktop","kind":"standalone-agent","name":s.get("name",NAMES.get(rt,rt)),"rows":[],"status":"ready","issues":[]}
             result[rt]=record
             marker, limited = profile_marker(s)
+            record["pluginInventory"] = bool(marker) and has_plugin_inventory(rt,s)
             if not marker:
                 if limited:record["issues"].append("无法访问桌面配置目录")
                 record["status"]="absent";continue
@@ -600,7 +702,7 @@ class Manager:
                     record["rows"].extend(rows)
                 except (ValueError,OSError,TypeError) as err:
                     record["issues"].append("MCP 配置："+str(err))
-            if rt in {"codex","workbuddy"}:
+            if rt in PLUGIN_REGISTRIES:
                 try:
                     record["rows"].extend(registered_plugins(rt,s,record.get("cfg")))
                 except (OSError,ValueError,KeyError,TypeError,AttributeError) as err:
@@ -609,6 +711,8 @@ class Manager:
                 rows, excluded = plugin_manifests(s)
                 record["rows"].extend(rows)
                 record["excluded"] = excluded
+                if rt == "antigravity" and rows:
+                    antigravity_markets(s,rows)
             except (ValueError,OSError) as err:
                 record["issues"].append("扩展目录："+str(err))
         return result
@@ -619,7 +723,7 @@ class Manager:
 
     def plan(self, edits, share, blocked=()):
         snap=self.inspect()
-        ops=[];issues=[];dirty=set();groups={};blocked=set(map(tuple,blocked))
+        ops=[];issues=[];dirty=set();blocked=set(map(tuple,blocked))
         for rt,r in snap.items():
             r["index"]={(row["type"],row["key"]):row for row in r["rows"]}
         def add(rt,kind,key,desired,old,verb):
@@ -660,15 +764,9 @@ class Manager:
             if not old and not e["enabled"]:continue
             add(rt,kind,key,e,old,"更新" if old and old["enabled"]==e["enabled"] else "启用" if e["enabled"] else "停用")
         if share:
-            for rt,r in snap.items():
-                for row in r["rows"]:
-                    if row["type"]!="MCP":continue
-                    groups.setdefault(row["key"],[]).append((rt,row))
-            for key,entries in groups.items():
+            for key,sources in distribution_sources(snap).items():
                 if any(k==key and t=="MCP" for _,t,k in dirty):continue
-                enabled=[(rt,row) for rt,row in entries if row["enabled"]]
-                if not enabled:continue
-                shapes=[portable(row["config"],snap[rt]["format"]) for rt,row in enabled]
+                shapes=list(sources.values())
                 if any(shape and ("--github-stdio" in shape or legacy_github_container(key,shape)) for shape in shapes):
                     continue  # Shared authorization is configured only for the user's selected hosts.
                 if any(x is None for x in shapes) or any(x!=shapes[0] for x in shapes):
@@ -733,12 +831,8 @@ class Manager:
         if not plan or time.monotonic()-plan[0]>600:raise ValueError("预览已过期，请重新同步")
         _,snap,ops=plan
         live=self.inspect() if ops else snap
-        live_commands={}
-        for rec in live.values():
-            for row in rec["rows"]:
-                if row["type"]=="MCP" and row["enabled"]:
-                    args=portable(row["config"],rec["format"])
-                    if args is not None:live_commands.setdefault(row["key"],set()).add(tuple(args))
+        preview_sources=distribution_sources(snap)
+        live_sources=distribution_sources(live)
         done=[];errors=[]
         def report(batch,fn):
             try:
@@ -748,14 +842,18 @@ class Manager:
                 errors.append({"rt":batch[0]["rt"],"key":", ".join(o["key"] for o in batch),"text":str(err)})
         for rt,r in snap.items():
             mcp=[]
-            if live[rt]["status"]!="ready":continue
             for op in ops:
                 if op["rt"]!=rt or op["type"]!="MCP":continue
                 key=op["key"]
-                if key in live[rt].get("excludedMcp",[]):continue
-                if op["verb"]=="分发":
-                    args=portable(op["desired"]["config"],r["format"])
-                    if not args or live_commands.get(key)!={tuple(args)}:continue
+                if live[rt]["status"]!="ready":
+                    errors.append({"rt":rt,"key":key,"text":"目标桌面配置已不可用，请重新检测"})
+                    continue
+                if key in live[rt].get("excludedMcp",[]):
+                    errors.append({"rt":rt,"key":key,"text":"目标已有同名宿主保留服务，已跳过"})
+                    continue
+                if op["verb"]=="分发" and preview_sources.get(key)!=live_sources.get(key):
+                    errors.append({"rt":rt,"key":key,"text":"分发来源已变化或出现不兼容的同名服务，请重新同步"})
+                    continue
                 mcp.append(op)
             if mcp:report(mcp,lambda:self.write_mcp(rt,r["cfg"],mcp))
         return {"done":done,"issues":errors,"runtimes":self.public(self.inspect())}

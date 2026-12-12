@@ -22,6 +22,12 @@ The catalog includes user-installed host plugins and individually configured MCP
 
 A JSON import can target one, several, or all available runtimes. To keep the file available for writeback in a supported browser, enable the file connection and select which runtime supplies its configuration. Preview and confirm writeback in that runtime’s MCP export dialog. Workspace backups restore their original bindings.
 
+### Compare installations across hosts
+
+Both the table and cards show every detected desktop host for each extension. Selecting **All extensions** clears all filters. Choose a host and the missing status to find extensions absent from its local inventory. Clicking a status opens the evidence and any available official installation links. Viewing a cell never creates a binding.
+
+Installed plugins still count when disabled. Configured MCP services are listed separately and are not tested for connectivity. Local edits awaiting sync do not count as new installations. Missing entries are only reported against readable inventories. [Claude plugins follow the signed-in account](https://support.claude.com/en/articles/13837440-use-plugins-in-claude), so Modu links to [Claude Customize](https://claude.ai/customize) for verification and reads MCP configuration locally.
+
 ## Shared GitHub authorization
 
 Open **添加扩展 → GitHub 官方扩展**. Reuse a local GitHub CLI login or enter a GitHub PAT once. Modu verifies the account, initializes the official hosted MCP service and checks its tool list before saving the authorization. If GitHub rejects the existing login, use a PAT with access to the required repositories.
@@ -46,9 +52,9 @@ To register another compatible runtime, copy `modu-runtimes.example.json` to `mo
 | --- | --- |
 | Codex Desktop, WorkBuddy | MCP and registered user plugins. Plugin state is managed in the host app. |
 | OpenCode Desktop, Antigravity App | MCP and supported plugin manifests |
-| DeepSeek Harness Desktop | MCP services registered through the official MCP Manager |
+| DeepSeek Harness Desktop | External bundles registered in the desktop profile with installed manifests and MCP services registered through the official MCP Manager |
 | Claude Desktop, Cline Desktop | MCP |
-| ZCode | User MCP servers. An active shared fallback is inventoried read-only. |
+| ZCode | Registered plugins with installed manifests and user MCP servers. An active shared fallback is inventoried read-only. |
 
 The catalog covers standalone desktop agents. All IDEs, including Cursor, Kiro and Windsurf, are excluded. Desktop profiles or application data establish discovery. Installing an IDE extension or CLI alone cannot activate an adapter. Some desktop apps share user settings with their CLI. Custom adapters require the `platform` field set to `desktop` and `kind` set to `standalone-agent`. When upgrading, Modu migrates unambiguous plugin and MCP desktop bindings and rediscovers shared desktop/CLI bindings. The previous browser workspace is retained under its original storage key.
 
