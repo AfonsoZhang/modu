@@ -189,6 +189,39 @@ class RuntimeTests(unittest.TestCase):
         request={**rows["notes"],"rt":"workbuddy","enabled":False}
         self.assertFalse(self.manager.plan([request],False)["actions"])
 
+    def test_workbuddy_account_conflict_never_means_uninstalled(self):
+        self.install("workbuddy")
+        work=self.specs["workbuddy"]["root"]
+        root=work/"plugins"
+        path=root/"cache"/"team"/"notes"/"1"
+        self.write(path/".codebuddy-plugin"/"plugin.json","{}")
+        self.write(root/"installed_plugins.json", json.dumps({"plugins":{
+            "notes@team":[{"scope":"user","installPath":str(path)}]}}))
+        self.write(root/"configured-plugins.json",'{"builtInMarketPlugins":[]}')
+        self.write(work/"settings.json",'{"enabledPlugins":{"notes@team":false}}')
+        self.write(work/"plugin-account-state"/"a.json",
+                   '{"plugins":{"notes@team":{"enabled":true},"missing@team":{"enabled":true}}}')
+        rows=self.manager.inspect()["workbuddy"]["rows"]
+        self.assertEqual([r["name"] for r in rows],["notes"])
+        self.assertTrue(rows[0]["accountOverride"])
+        self.assertFalse(rows[0]["enabledKnown"])
+
+    def test_antigravity_user_flags_override_manifest_presence(self):
+        self.install("antigravity")
+        root=self.specs["antigravity"]["root"]
+        for name in ("on","off","review","unspecified"):
+            self.write(root/"plugins"/name/"plugin.json","{}")
+        self.write(root/"config.json",json.dumps({"plugins":{
+            "on":{"enabled":True},"off":{"enabled":False},
+            "review":{"enabled":True,"disabledForReview":True}}}))
+        self.write(root/"mcp_config.json",'{"mcpServers":{"pause":{"command":"node","disabled":true}}}')
+        rows={r["name"]:r for r in self.manager.inspect()["antigravity"]["rows"]}
+        self.assertFalse(rows["unspecified"]["enabledKnown"])
+        self.assertTrue(rows["on"]["enabled"])
+        for name in ("off","review","pause"):
+            self.assertFalse(rows[name]["enabled"])
+            self.assertTrue(rows[name].get("enabledKnown",True))
+
     def test_permission_errors_are_inconclusive(self):
         blocked=self.home/"restricted"
         with patch.object(Path,"stat",side_effect=PermissionError):

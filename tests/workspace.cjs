@@ -250,7 +250,7 @@ ctx.coverageHosts=hosts;
 run(`
  db=freshDatabase();resetFilters();legacyLauncher=false;
  detectedEnvironments=new Map(coverageHosts.map(id=>[id,{id,status:"installed"}]));
- const reports=coverageHosts.map(id=>({id,status:"ready",format:"json",issues:[],rows:[],pluginInventory:id!=="claude-desktop"}));
+ const reports=coverageHosts.map(id=>({id,status:"ready",format:"json",issues:[],rows:[],pluginInventory:id!=="claude-desktop",remotePluginInventory:id==="codex"}));
  reports[0].rows.push({type:"Plugin",name:"figma",key:"plugins/figma@openai-curated",path:"plugins/figma@openai-curated",enabled:false,rev:"one"});
  reports[2].rows.push({type:"Plugin",name:"design",key:"plugins/figma/plugin.json",path:"plugins/figma/plugin.json",sourceMarket:"antigravity-plugins-partners",enabled:false,enabledKnown:false,rev:"two"});
  reports[1].rows.push({type:"MCP",name:"demo",key:"demo",config:{command:"node"},enabled:true,rev:"original"});
@@ -301,5 +301,6 @@ run('editModal(nativeEntry)');
 assert.doesNotMatch(el("#dialog").innerHTML,/type="checkbox"/);
 console.log("PASS six-host matrix, cards, installed vs disabled, unknown inventory, drafts, alias grouping and scope reset");
 require("./official.cjs");
+require("./identity.cjs");
 console.log("PASS workspace migration, extension scope, filtering, persistence, MCP export/diff and plugin manifests");
 })().catch(e=>{console.error(e);process.exitCode=1});

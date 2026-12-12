@@ -107,6 +107,9 @@ async function detectEnvironments(){
      settleNative(workspace,reports);
      db.spaces.personal=workspace;
      recordInventory(reports);
+     if(reports.some(r=>r.id==="codex"&&r.status==="ready"&&r.pluginInventory&&!r.remotePluginInventory)){
+       detectionWarnings.push("旧版启动器未扫描 Codex 远程插件，请用新版启动器重新打开。");
+     }
      const unavailable=listedEnvironments().filter(r=>!reports.some(report=>report.id===r.id&&["ready","absent"].includes(report.status)));
      if(unavailable.length)detectionWarnings.push("未读取到扩展配置："+unavailable.map(r=>r.name).join("、"));
      for(const report of reports)for(const issue of report.issues)detectionWarnings.push(report.name+" · "+issue);
@@ -182,11 +185,15 @@ function settleNative(s,reports,done=[],adopt=false){
      const validEdit=b&&(!b.native||(b.key===b.native.key&&isObject(b.config)));
      if(row.type==="MCP"&&validEdit&&differing&&!completed.has(code)&&!adopt&&(!b.native||nativeValue(b)!==b.native.base))continue;
      if(!e){
-       e=s.entries.find(x=>x.name===row.name&&x.type===row.type&&!x.bindings.some(i=>i.runtime===rt));
-       if(!e){const [glyph,color]=artFor(row.type);e={id:uid(),name:row.name,type:row.type,description:"",glyph,color,version:"",created:Date.now(),bindings:[]};s.entries.push(e)}
+       // A display name cannot identify a package or endpoint across hosts.
+       // Retain separate native records. The catalog groups verified equivalents.
+       const [glyph,color]=artFor(row.type);
+       e={id:uid(),name:row.name,type:row.type,description:"",glyph,color,version:"",created:Date.now(),bindings:[]};
+       s.entries.push(e);
      }
      if(!b){b={runtime:rt};e.bindings.push(b)}
-     Object.assign(b,candidate);
+     // Local edits must not mutate the last observed native configuration.
+     Object.assign(b,structuredClone(candidate));
      delete b.configFormat;
      if(row.enabledKnown===false||(legacyLauncher&&row.type==="Plugin"&&row.enabledKnown===undefined))b.enabledKnown=false;else delete b.enabledKnown;
      b.native={key:row.key,rev:row.rev,base:nativeValue(b),format:report.format||""};

@@ -22,6 +22,12 @@ The catalog includes user-installed host plugins and individually configured MCP
 
 A JSON import can target one, several, or all available runtimes. To keep the file available for writeback in a supported browser, enable the file connection and select which runtime supplies its configuration. Preview and confirm writeback in that runtime’s MCP export dialog. Workspace backups restore their original bindings.
 
+### Codex remote plugins
+
+Modu reads local Codex registrations and checks remote install markers against versioned plugin manifests and applicable app declarations. It skips known defaults and bare caches. An installation record does not establish account authorization. Update both the launcher and the HTML when upgrading.
+
+Verified Gmail installations in Codex and Antigravity share one row. Similarly named custom packages remain separate without evidence of a common identity. Selecting a cell reveals its source. Conflicting WorkBuddy account and global settings leave activation unconfirmed while retaining installation status.
+
 ### Compare installations across hosts
 
 Both the table and cards show every detected desktop host for each extension. Selecting **All extensions** clears all filters. Choose a host and the missing status to find extensions absent from its local inventory. Clicking a status opens the evidence and any available official installation links. Viewing a cell never creates a binding.

@@ -4,10 +4,8 @@
 // plugin registries and the marketplace that actually supplied each package.
 const extensionPackages = new Map([
  ["codex/plugins/engineering@claude-cowork","engineering"],
- ["codex/plugins/github@openai-curated","github"],
- ["codex/plugins/figma@openai-curated","figma"],
- ["codex/plugins/gmail@openai-curated","gmail"],
- ["codex/plugins/google-drive@openai-curated","google-drive"],
+ ...["github","figma","gmail","google-drive","google-calendar","google-contacts"].flatMap(id=>
+   ["openai-curated","openai-curated-remote"].map(market=>["codex/plugins/"+id+"@"+market,id])),
  ["workbuddy/plugins/document-skills@cb_teams_marketplace","document-skills"],
  ["workbuddy/plugins/playwright-cli@codebuddy-plugins-official","playwright-cli"],
  ["workbuddy/plugins/find-skills@codebuddy-plugins-official","find-skills"],
@@ -38,6 +36,8 @@ const extensionDetails = new Map([
  ["figma",["Figma","读取设计稿、组件和样式，辅助实现界面。","./extension-icons/figma.svg"]],
  ["google-drive",["Google Drive","搜索云端硬盘，查找和读取文件。","./extension-icons/drive.svg"]],
  ["gemini-api",["Gemini API","辅助开发使用 Gemini 文本、图像和音视频能力的应用。","./extension-icons/gemini.svg"]],
+ ["google-calendar",["Google Calendar","查看日历、管理日程与会议。","./extension-icons/calendar.svg"]],
+ ["google-contacts",["Google Contacts","查询和管理 Google 联系人。","./extension-icons/contacts.svg"]],
  ["gmail",["Gmail","搜索和阅读邮件，起草回复。","./extension-icons/gmail.svg"]],
  ["science-overview",["科学工具导航","了解 Antigravity for Science 提供的科研工具。","./extension-icons/science.svg"]],
  ["scientific-literature",["科学文献检索","检索论文、临床试验、药品监管记录和历史文献。","./extension-icons/literature.svg"]]
@@ -47,12 +47,16 @@ function extensionPackageId(binding){
  const key=binding.native?.key;
  if(!key||binding.path!==key)return "";
  let id=binding.runtime+"/"+key;
+ if(binding.runtime==="codex"&&key.endsWith("@openai-curated-remote")){
+   const report=typeof inventoryReports!=="undefined"&&inventoryReports?.get("codex");
+   if(!report?.rows?.some(row=>row.type==="Plugin"&&row.key===key&&row.sourceMarket==="openai-curated-remote"))return "";
+ }
  if(binding.runtime==="antigravity"){
    // Bare folder names can also belong to custom or manually unpacked plugins.
    const report=typeof inventoryReports!=="undefined"&&inventoryReports?.get(binding.runtime);
    const source=report?.rows?.find(row=>row.type==="Plugin"&&row.key===key)?.sourceMarket;
    if(!source)return "";
-   id+="@"+source;
+   id=id.replace(/\/\.(?:antigravity|codex|claude)-plugin\/plugin\.json$/,"/plugin.json")+"@"+source;
  }
  return extensionPackages.get(id)||"";
 }
@@ -81,6 +85,8 @@ function extensionMcpId(binding){
  if(/^https:\/\/mcp\.figma\.com\/mcp\/?$/.test(url))return "figma";
  // https://developers.google.com/workspace/guides/configure-mcp-servers
  if(/^https:\/\/gmailmcp\.googleapis\.com\/mcp\/v1(?:self)?\/?$/.test(url))return "gmail";
+ if(/^https:\/\/calendarmcp\.googleapis\.com\/mcp\/v1(?:self)?\/?$/.test(url))return "google-calendar";
+ if(/^https:\/\/people\.googleapis\.com\/mcp\/v1(?:self)?\/?$/.test(url))return "google-contacts";
  if(/^https:\/\/drivemcp\.googleapis\.com\/mcp\/v1(?:self)?\/?$/.test(url))return "google-drive";
  return "";
 }

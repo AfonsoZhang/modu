@@ -180,7 +180,7 @@ def locations(home, overrides=None):
     work = home/".workbuddy"
     add("workbuddy", work, work/"mcp.json", "json", {}, [work, appdata/"WorkBuddy"])
     ag = home/".gemini"/"config"
-    add("antigravity", ag, ag/"mcp_config.json", "json", {"plugins":ag/"plugins"},
+    add("antigravity", ag, ag/"mcp_config.json", "disabled-json", {"plugins":ag/"plugins"},
         [home/".gemini"/"antigravity"])
     zcode = home/".zcode"
     add("zcode", zcode, zcode/"cli"/"config.json", "zcode", {}, [appdata/"ZCode"])
@@ -497,6 +497,113 @@ PLUGIN_REGISTRIES = {"codex","workbuddy","zcode","deepseek"}
 def has_plugin_inventory(rt, spec):
     return rt in PLUGIN_REGISTRIES or bool(spec["dirs"].get("plugins"))
 
+def codex_remote_plugins(spec):
+    """Require a Codex remote installation marker and its local package, never a bare cache."""
+    market = "openai-curated-remote"
+    defaults = {"openai-templates", "pages", "plugin-management", "sites",
+                "video-tool", "visualize", "work-pets"}
+    rows, excluded = [], []
+
+    def local(path, directory=False):
+        # Exclude junctions on Windows including Python 3.11, before following a parent.
+        if not path.exists() or path.is_symlink() or getattr(path.lstat(), "st_file_attributes", 0) & 0x400:
+            return False
+        return path.is_dir() if directory else safe_file(path)
+
+    def metadata(path):
+        if not local(path):
+            return {}
+        try:
+            return plugin_registry(path)
+        except ValueError:
+            return {}  # Ignore a partially extracted version, not its installed siblings.
+
+    def builtin(data):
+        return host_mcp(data) or data.get("installation_policy") == "INSTALLED_BY_DEFAULT"
+
+    def matches_app(version, manifest, slug, remote_id):
+        if remote_id.startswith("Plugin_"):
+            # A standalone marketplace plugin can contain skills without an app connector.
+            return not manifest.get("apps")
+        if manifest.get("apps") != "./.app.json":
+            return False
+        apps = metadata(version / ".app.json").get("apps")
+        app = apps.get(slug) if isinstance(apps, dict) else None
+        if not isinstance(app, dict) or builtin(app):
+            return False
+        app_id = app.get("id")
+        if not isinstance(app_id, str):
+            return False
+        if remote_id.startswith("plugin_asdk_app_"):
+            return slug == "app-" + remote_id[-32:] and remote_id == "plugin_" + app_id
+        # First-party package and connector identities use different namespaces.
+        if not re.fullmatch(r"connector_[a-f0-9]{32}", app_id):
+            return False
+        return remote_id.startswith("plugin_connector_1p_") or remote_id == "plugin_" + app_id
+
+    root = spec["root"]
+    for part in ("plugins", "cache", market):
+        root = root / part
+        if not local(root, directory=True):
+            return rows, excluded
+    for package in sorted(root.iterdir()):
+        slug = package.name
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]*", slug) or not local(package, directory=True):
+            continue
+        marker = metadata(package / ".codex-remote-plugin-install.json")
+        remote_id = marker.get("remote_plugin_id")
+        if (type(marker.get("schema_version")) is not int or marker["schema_version"] != 1
+                or not isinstance(remote_id, str)
+                or not re.fullmatch(r"(?:plugin_(?:connector_(?:1p_)?|asdk_app_)|Plugin_)[a-f0-9]{32}", remote_id)):
+            continue
+        key = slug + "@" + market
+        if slug in defaults or builtin(marker):
+            excluded.append("plugins/" + key)
+            continue
+        for version in sorted(package.iterdir(), reverse=True):
+            folder = version / ".codex-plugin"
+            if (not re.fullmatch(r"\d+(?:\.\d+)+(?:[-+][\w.+-]+)?", version.name)
+                    or not local(version, directory=True) or not local(folder, directory=True)):
+                continue
+            manifest = metadata(folder / "plugin.json")
+            if manifest.get("name") != slug or manifest.get("version") != version.name:
+                continue
+            if builtin(manifest):
+                excluded.append("plugins/" + key)
+                break
+            if not matches_app(version, manifest, slug, remote_id):
+                continue
+            interface = manifest.get("interface")
+            name = interface.get("displayName") if isinstance(interface, dict) else None
+            if not isinstance(name, str) or not name.strip() or not name.isprintable() or len(name) > 150:
+                name = slug
+            row = plugin_row(key, name.strip(), None)
+            row["sourceMarket"] = market
+            rows.append(row)
+            break
+    return rows, excluded
+
+
+def workbuddy_account_flags(root):
+    """Compare flags without reading identity values or assuming which account is active."""
+    directory = root / "plugin-account-state"
+    flags = {}
+    if not directory.is_dir() or directory.is_symlink() or directory.resolve().parent != root.resolve():
+        return flags
+    for file in directory.glob("*.json"):
+        if not safe_file(file) or file.resolve().parent != directory.resolve():
+            continue
+        try:
+            entries = plugin_registry(file).get("plugins", {})
+        except (ValueError, OSError):
+            continue
+        if isinstance(entries, dict):
+            for key, item in entries.items():
+                if isinstance(item, dict) and isinstance(item.get("enabled"), bool):
+                    flags.setdefault(key, set()).add(item["enabled"])
+    return flags
+
+
 def registered_plugins(rt, spec, config):
     """Match user registrations with installed manifests; a cached version alone is insufficient."""
     if rt == "zcode":
@@ -522,13 +629,14 @@ def registered_plugins(rt, spec, config):
         reserved = workbuddy_reserved(defaults)
         settings = plugin_registry(spec["root"] / "settings.json").get("enabledPlugins", {})
         choices = {key: settings.get(key) for key in installed if key not in reserved}
+        account_flags = workbuddy_account_flags(spec["root"])
 
     rows = []
     for key, enabled in choices.items():
         if not re.fullmatch(r"[\w-][\w.-]*@[\w-][\w.-]*", key):
             continue
         name, market = key.split("@")
-        if market.casefold() in {"openai-primary-runtime", "openai-bundled", "workbuddy-builtin"}:
+        if market.casefold() in {"openai-primary-runtime", "openai-bundled", "openai-curated-remote", "workbuddy-builtin"}:
             continue
         package = cache / market / name
         if rt == "codex":
@@ -540,7 +648,12 @@ def registered_plugins(rt, spec, config):
         if not any(path.resolve().is_relative_to(cache.resolve() / market / name) and safe_file(path)
                    and not host_mcp(plugin_registry(path)) for path in manifests):
             continue
-        rows.append(plugin_row(key, name, enabled))
+        flags = account_flags.get(key, set()) if rt == "workbuddy" else set()
+        conflict = bool(flags and flags != {enabled})
+        row = plugin_row(key, name, None if conflict else enabled)
+        if conflict:
+            row["accountOverride"] = True
+        rows.append(row)
     return rows
 
 HOST_PATH = re.compile(r"(?:^|/)(?:(?:[\w-]*skills/)?\.system|(?:plugins/cache|cache|plugins)/(?:openai-bundled|openai-primary-runtime)|(?:resources/)?plugins/workbuddy-builtin|resources/cua_node/bin|\.cursor/skills-cursor)(?:/|$)",re.I)
@@ -593,6 +706,12 @@ def antigravity_markets(spec, rows):
     for row in rows:
         name = row["name"]
         record = registry.get(name)
+        # A manifest proves installation. Read activation separately from the host.
+        if isinstance(record, dict) and row.get("enabledKnown") is False:
+            enabled = False if record.get("disabledForReview") is True else record.get("enabled")
+            if isinstance(enabled, bool):
+                row.update(enabled=enabled, enabledKnown=True,
+                           rev=digest(canonical([row["key"], enabled]).encode()))
         source = record.get("installedFrom") if isinstance(record, dict) else None
         if not isinstance(source, dict):
             continue
@@ -702,6 +821,15 @@ class Manager:
                     record["rows"].extend(rows)
                 except (ValueError,OSError,TypeError) as err:
                     record["issues"].append("MCP 配置："+str(err))
+            if rt == "codex":
+                # Remote packages are registered separately from config.toml.
+                record["remotePluginInventory"] = True
+                try:
+                    remote_rows, remote_excluded = codex_remote_plugins(s)
+                    record["rows"].extend(remote_rows)
+                    record["excluded"] = remote_excluded
+                except (OSError, ValueError, TypeError):
+                    record["issues"].append("无法完整读取 Codex 远程插件索引")
             if rt in PLUGIN_REGISTRIES:
                 try:
                     record["rows"].extend(registered_plugins(rt,s,record.get("cfg")))
@@ -710,7 +838,7 @@ class Manager:
             try:
                 rows, excluded = plugin_manifests(s)
                 record["rows"].extend(rows)
-                record["excluded"] = excluded
+                record.setdefault("excluded", []).extend(excluded)
                 if rt == "antigravity" and rows:
                     antigravity_markets(s,rows)
             except (ValueError,OSError) as err:

@@ -41,7 +41,7 @@ function rtIcon(r){
  return '<span class="rt-ico '+validColor(r?.color)+'">'+icon(r?.glyph||"terminal",16)+'</span>'}
 function rtTag(id){const r=space().runtimes.find(x=>x.id===id);return '<span class="rt-tag">'+rtIcon(r)+'<span>'+esc(r?.name||id)+'</span></span>'}
 function button(act,text,glyph,cls="outline",id=""){return '<button type="button" class="'+cls+'" data-act="'+act+'" data-id="'+esc(id)+'">'+(glyph?icon(glyph,16):"")+esc(text)+'</button>'}
-function smallBtn(act,label,glyph,id="",extra=""){return '<button type="button" class="iconbtn '+extra+'" data-act="'+act+'" data-id="'+esc(id)+'" aria-label="'+esc(label)+'" title="'+esc(label)+'">'+icon(glyph,17)+'</button>'}
+function smallBtn(act,label,glyph,id="",extra="",anchor=""){return '<button type="button" class="iconbtn '+extra+'" data-anchor="'+esc(anchor)+'" data-act="'+act+'" data-id="'+esc(id)+'" aria-label="'+esc(label)+'" title="'+esc(label)+'">'+icon(glyph,17)+'</button>'}
 function pill(t){const cls=TYPE_NAMES.includes(t)?t.toLowerCase():"custom";return '<span class="type-pill type-'+cls+'">'+esc(typeLabels[t]||t)+'</span>'}
 function runtimeNav(r,groups){
  const count=groups.filter(g=>g.owners.has(r.id)).length;
@@ -59,9 +59,10 @@ function stats(groups=coverageRows()){
  const entries=groups.map(g=>g.e);
  const known=canCountListed(entries.length),partial=known&&!inventoryComplete();
  const enabled=groups.filter(g=>g.cells.some(c=>c.enabled===true)).length;
+ const uncertain=groups.some(g=>g.cells.some(c=>c.installed&&c.enabled===null));
  const items=[
    ["box","lilac",partial?"已列出扩展":"扩展总数",known?entries.length:"—"],
-   ["bolt","mint",partial?"已确认启用":"已启用扩展",known?enabled:"—"],
+   ["bolt","mint",partial||uncertain?"已确认启用":"已启用扩展",known?enabled:"—"],
    ["cpu","blue","已检测到环境",detectedEnvironments&&!detectionBusy&&!detectionError?listedEnvironments().length:"—"],
    ["shapes","amber",partial?"已列出类型":"扩展类型",known?new Set(entries.map(e=>e.type)).size:"—"]
  ];
@@ -94,7 +95,7 @@ function hero(){
 function listSkeleton(groups=coverageRows()){
  const types=TYPE_NAMES.filter(t=>groups.some(g=>g.e.type===t));
  const tab=(val,label,num)=>{
-   const active=val===kind&&(val||!runtime&&!status);
+   const active=val===kind&&(val!==""||!runtime&&!status);
    return '<button class="tab '+(active?"current":"")+'" data-act="type" aria-pressed="'+!!active+'" data-id="'+esc(val)+'">'+esc(label)+(num===null?"":'<span>'+num+'</span>')+'</button>';
  };
  const layouts=[["list","宿主对照表"],["grid","卡片视图"]];
@@ -108,6 +109,10 @@ function listSkeleton(groups=coverageRows()){
 }
 function empty(g,title,desc,act,label){return '<div class="empty">'+icon(g,28)+'<h3>'+esc(title)+'</h3><p>'+esc(desc)+'</p>'+(act?button(act,label,"","outline"):"")+'</div>'}
 function rowArt(e,size=24,identity=extensionIdentity(e)){
+ if(!identity.icon&&e.type==="Plugin"&&e.bindings.some(b=>b.sourceMarket==="openai-curated-remote")){
+   const tag=Array.from(identity.name.trim()).slice(0,2).join("");
+   return '<span class="ext-ico '+["mint","blue","lilac","peach","blush"][tag.codePointAt(0)%5]+'" aria-hidden="true"><b>'+esc(tag)+'</b></span>';
+ }
  return '<span class="ext-ico '+(identity.icon?"service-art":validColor(e.color))+'">'+(identity.icon||icon(e.glyph,size))+'</span>';
 }
 function entrySummary(e){
@@ -125,11 +130,11 @@ function entrySummary(e){
  }).filter(Boolean);
  return [...new Set(endpoints)].join("、")||"暂无描述";
 }
-function titleBtn(e,identity=extensionIdentity(e)){
- return '<button class="namebtn" data-act="detail" title="'+esc(identity.name+(identity.name!==e.name?" · "+e.name:""))+'" data-id="'+esc(e.id)+'">'+esc(identity.name)+'</button>';
+function titleBtn(e,identity=extensionIdentity(e),anchor=""){
+ return '<button class="namebtn" data-act="detail" data-anchor="'+esc(anchor)+'" title="'+esc(identity.name+(identity.name!==e.name?" · "+e.name:""))+'" data-id="'+esc(e.id)+'">'+esc(identity.name)+'</button>';
 }
 function results(groups=coverageRows()){
- const ls=groups.filter(matchCoverage),hosts=listedEnvironments();
+ const ls=groups.filter(matchCoverage).sort((a,b)=>b.installed-a.installed),hosts=listedEnvironments();
  const scope=[runtime&&rtName(runtime),status&&(runtime?"状态筛选":"至少一个宿主符合所选状态"),query.trim()&&"搜索结果"].filter(Boolean);
  const scoped=scope.length?'<div class="filter-summary"><span>'+esc(scope.join(" · "))+' · '+ls.length+' 项</span>'+button("reset","清除筛选","close","ghost")+'</div>':"";
  let html;
@@ -192,13 +197,13 @@ function saveEdit(form){
    record.name=name;record.description=data.get("description").trim();record.version=data.get("version").trim();
  },"编辑扩展 "+name);finish("已保存 "+name);
 }
-function details(id,rt=""){
- const group=coverageRows().find(g=>g.entries.some(e=>e.id===id));
+function details(id,rt="",anchor=""){
+ const group=coverageRows().find(g=>anchor?g.owners.get(anchor)?.e.id===id:g.entries.some(e=>e.id===id));
  if(!group)return;
  const {identity,cells,installed}=group,e=entry(id);
  const sorted=rt?[...cells].sort((a,b)=>Number(b.host.id===rt)-Number(a.host.id===rt)):cells;
  const summary=identity.description||entrySummary(e);
- modal(identity.name,'<div class="inline" style="gap:10px">'+rowArt(e)+pill(e.type)+(e.version?'<span class="small">v'+esc(e.version)+'</span>':"")+
+ modal(identity.name,'<div class="inline" style="gap:10px">'+rowArt(group.e,24,identity)+pill(e.type)+(e.version?'<span class="small">v'+esc(e.version)+'</span>':"")+
    (identity.name!==e.name?'<span class="small">'+esc(e.name)+'</span>':"")+'</div>'+
    (summary!=="暂无描述"?'<p class="modal-description">'+esc(summary)+'</p>':"")+
    '<h3>桌面宿主 · '+(e.type==="Plugin"?"已安装 ":"已配置 ")+installed+'/'+cells.length+'</h3>'+
@@ -430,9 +435,13 @@ function githubBinding(rt,predicate,s=space()){
 }
 function githubSharedReason(rt){
  const reason=targetUnavailable(rt);if(reason)return reason;
- if(inventoryReports?.get(rt)?.rows?.some(row=>row.type==="MCP"&&row.key==="modu-github"))return "已有配置";
- if(space().entries.some(e=>e.type==="MCP"&&e.bindings.some(b=>b.runtime===rt&&b.key==="modu-github")))return "工作区已有配置";
- if(githubBinding(rt,b=>b.key==="github"&&githubCommand(b.config).includes("--github-stdio")))return "已使用统一授权配置";
+ const shared=b=>["github","modu-github"].includes(b.key)&&extensionMcpId(b)==="github"&&
+    githubCommand(b.config).at(-1)==="--github-stdio";
+ const rows=(inventoryReports?.get(rt)?.rows||[]).filter(r=>r.type==="MCP");
+ if(rows.some(shared))return "已使用统一授权配置";
+ if(rows.some(r=>r.key==="modu-github"))return "同名服务已占用，请先核对配置";
+ if(githubBinding(rt,shared))return "统一授权配置待同步";
+ if(githubBinding(rt,b=>b.key==="modu-github"))return "工作区有同名服务";
  return "";
 }
 function sharedGithubPanel(target){
@@ -491,8 +500,9 @@ function githubPluginPanel(target){
  const routes=githubRoutes();
  if(!routes.length&&!(githubPlugin.sharedAuth&&githubSharedTargets().length))return '<p class="hint">暂无可安装 GitHub 扩展的桌面宿主。</p>';
  const rows=routes.filter(r=>r.host).map(({rt,host})=>{
-   const report=inventoryReports?.get(rt.id),key="plugins/github@"+host.market;
-   const installed=report?.rows?.some(r=>r.type==="Plugin"&&(host.market?r.key===key:r.name?.toLowerCase()==="github"));
+   const report=inventoryReports?.get(rt.id);
+   const installed=report?.rows?.some(r=>r.type==="Plugin"&&
+     extensionPackageId({...r,runtime:rt.id,native:{key:r.key}})==="github");
    return '<div class="official-host"><div class="bind-row"><strong class="inline">'+rtIcon(rt)+esc(rt.name)+'</strong>'+
      '<a href="'+host.url+'" class="textbutton">'+host.link+'</a></div>'+
      (installed?'<span class="small">已检测到安装记录</span>':'')+'<p class="hint">'+host.hint+
@@ -693,7 +703,7 @@ async function action(el){
    try{await detectEnvironments();if(detectionError)throw Error(detectionError);if(dialog.open&&$("#method-official")){addModal();if($("#method-official"))setAddMethod("official")}}
    finally{el.disabled=false}break;
  case "edit":editModal(entry(id));break;
- case "detail":details(id,rt);break;
+ case "detail":details(id,rt,el.dataset.anchor);break;
  case "connect-github":addModal(id);if($("#method-official"))setAddMethod("official");break;
  case "configure-service":{
    const e=entry(id);if(!e||!manualTarget(rt))break;
@@ -708,12 +718,12 @@ async function action(el){
  case "config":configModal(id,rt);break;
  case "detach":{
  const e=entry(id);modal("移除 MCP 配置",'<p class="modal-description">从工作区移除 '+esc(e.name)+' 在 '+esc(rtName(rt))+' 的服务键及配置。保留该扩展记录。</p><div class="modal-actions">'+button("detail","取消","","ghost",id)+'<button class="primary" data-act="detach-ok" data-id="'+esc(id)+'" data-rt="'+esc(rt)+'">确认移除</button></div>');break}
- case "detach-ok":change(s=>{const b=s.entries.find(e=>e.id===id).bindings.find(b=>b.runtime===rt);if(b.native)throw Error("请通过停用并同步移除宿主配置。");delete b.key;delete b.config;delete b.configFormat},"移除 "+entry(id).name+" 的 MCP 配置");details(id);render();break;
+ case "detach-ok":change(s=>{const b=s.entries.find(e=>e.id===id).bindings.find(b=>b.runtime===rt);if(b.native)throw Error("请通过停用并同步移除宿主配置。");delete b.key;delete b.config;delete b.configFormat},"移除 "+entry(id).name+" 的 MCP 配置");details(id,rt,rt);render();break;
  case "remove":modal("移除扩展",'<p class="modal-description">将从当前工作区移除「'+esc(entry(id).name)+'」及其关联配置。不会卸载宿主中的扩展。下次检测时，仍已安装的扩展会重新出现。</p><div class="modal-actions">'+button("detail","取消","","ghost",id)+button("remove-ok","确认移除","trash","primary",id)+'</div>');break;
  case "remove-ok":{const name=entry(id).name;change(s=>{s.entries=s.entries.filter(e=>e.id!==id)},"移除扩展 "+name);finish("已移除 "+name);break}
  case "toggle":{const e=entry(id),bs=bindingsFor(e,rt);if(!bs.length||(e.type==="Plugin"&&bs.some(b=>b.native||b.path)))break;const next=!bs.every(b=>b.enabled);
  change(s=>{const x=s.entries.find(e=>e.id===id);for(const b of bindingsFor(x,rt))b.enabled=next},(next?"启用 ":"停用 ")+e.name+" · "+(rt?rtName(rt):"已检测到的关联环境"));
- render();if(dialog.open)details(id);else toast("已"+(next?"启用 ":"停用 ")+e.name);break}
+ render();if(dialog.open)details(id,rt,rt);else toast("已"+(next?"启用 ":"停用 ")+e.name);break}
  case "pick-json":await chooseImportFile();break;
  case "pick-dir":$("#dirFiles").click();break;
  case "restore":{const imported=pendingRestore;if(!imported)throw Error("请重新选择备份。");change((s,d)=>{d.spaces.personal=imported;d.active="personal"},"恢复工作区备份","personal");pendingRestore=null;attachments.clear();page="catalog";resetFilters();finish("工作区已恢复");break}
@@ -757,7 +767,7 @@ document.addEventListener("submit",e=>{
  if(hostMcp(config)||inventoryReports?.get(rt)?.excludedMcp?.includes(keyName))throw Error("此配置由宿主管理。");
  if(!isObject(config)||!keyName)throw Error("请输入服务键名及 JSON 对象配置。");
  if(space().entries.some(e=>e.id!==id&&e.bindings.some(b=>b.runtime===rt&&b.key===keyName)))throw Error("当前环境已使用此键名。");
- change(s=>{const b=s.entries.find(x=>x.id===id).bindings.find(x=>x.runtime===rt);b.key=keyName;b.config=config},"编辑 "+entry(id).name+" 的 MCP 配置");details(id);render();
+ change(s=>{const b=s.entries.find(x=>x.id===id).bindings.find(x=>x.runtime===rt);b.key=keyName;b.config=config},"编辑 "+entry(id).name+" 的 MCP 配置");details(id,rt,rt);render();
  }
  }catch(err){problem(err)}
 });
